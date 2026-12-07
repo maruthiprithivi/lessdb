@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the incremental CI gate on the build box (ssh 192.168.0.2) without
+# Run the incremental CI gate on the build box (over ssh) without
 # touching GitHub Actions. Syncs this working tree to the box, then runs
 # scripts/ci-local.sh there (the box keeps its own target/ for incremental
 # builds). GitHub's ci.yml is manual-only and reserved for final batches.
@@ -9,7 +9,7 @@
 #   scripts/ci-on-box.sh --full     # + release build, MinIO e2e, bench smoke
 set -euo pipefail
 cd "$(dirname "$0")/.."
-BOX="${LESSDB_BOX:-lessdb@192.168.0.2}"
+BOX="${LESSDB_BOX:?set LESSDB_BOX to user@host of the build box}"
 DIR="/sloth/lessdb-bench/ci"
 EXTRA="${1:-}"
 

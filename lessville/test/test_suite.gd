@@ -745,7 +745,7 @@ func _test_atmosphere() -> void:
 	# Pixel check on the exact frames the gallery publishes, when they exist (G12).
 	var frames := OS.get_environment("LESSVILLE_ATMOS_DIR")
 	if frames.is_empty():
-		frames = "/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step2-a3-frames"
+		frames = ProjectSettings.globalize_path("res://out/gallery-step2-a3-frames")
 	if FileAccess.file_exists(frames + "/town-2200.png"):
 		var py := "/usr/bin/python3"
 		var script := ProjectSettings.globalize_path("res://tools/check_atmosphere.py")
@@ -874,7 +874,7 @@ func _test_terrace_sitter_layers() -> void:
 func _office_frame_dir() -> String:
 	var frames := OS.get_environment("LESSVILLE_OFFICE_DIR")
 	if frames.is_empty():
-		frames = "/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step4-a3/frames/after"
+		frames = ProjectSettings.globalize_path("res://out/gallery-step4-a3/frames/after")
 	if FileAccess.file_exists(frames + "/office-1230.png"):
 		return frames
 	return ""
