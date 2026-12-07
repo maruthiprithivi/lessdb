@@ -1,7 +1,9 @@
 """Unit tests for the BL-0167 loop: stop rules, revert-on-regression, fail-before gates.
 Run: python3 -m unittest tools/realism_loop/test_core.py -v"""
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,10 +94,12 @@ class Gates(unittest.TestCase):
     def test_parse_suite(self):
         log = ("[lessville-tests] PASS: facing matches heading\n"
                "[lessville-tests] FAIL: crossing overlap (dense seeded sim) — 4029 zebra overlap\n"
+               "[lessville-tests] XFAIL: walkers progress (no stall, max wait 10 s) — BL-0148\n"
                "[lessville-tests] FAIL: 1 of 370 (4 expected failures)\n")
         r = core.parse_suite(log)
         self.assertEqual(r["suite.facing_matches_heading"]["status"], "pass")
         self.assertEqual(r["suite.crossing_overlap"]["status"], "fail")
+        self.assertEqual(r["suite.walkers_progress"]["status"], core.XFAIL)
         self.assertNotIn("suite.1_of_370_4_expected_failures", r)
 
 
@@ -155,7 +159,7 @@ class RevertOnRegression(unittest.TestCase):
         repo = make_repo(d)
         cfg = {"repo": str(repo), "base_branch": "loop/base", "worktree": str(pathlib.Path(d) / "wt"),
                "runs_dir": str(pathlib.Path(d) / "runs"), "spec": str(pathlib.Path(d) / "none.yaml"),
-               "author": "Maruthi Prithivirajan <maruthiprithivi@gmail.com>", "allowed_edit_prefixes": ["scripts/"],
+               "author": "Loop Test <loop-test@example.invalid>", "allowed_edit_prefixes": ["scripts/"],
                "endpoints": [], "limits": {}, "checks": [], "targets": [{"id": "job1", "kind": "fix", "checks": ["t"]}],
                "stop": {"clock_times": []}}
         L = loop.Loop(cfg, "test")
@@ -194,7 +198,7 @@ class RevertOnRegression(unittest.TestCase):
             self.assertTrue(r["accepted"], r)
             self.assertEqual(L.git.branch(), "loop/run-test")
             self.assertNotEqual(L.git.head(), head0)
-            self.assertEqual(git(L.wt, "log", "-1", "--format=%an <%ae>"), "Maruthi Prithivirajan <maruthiprithivi@gmail.com>")
+            self.assertEqual(git(L.wt, "log", "-1", "--format=%an <%ae>"), "Loop Test <loop-test@example.invalid>")
             self.assertEqual(base["results"]["t"], P)  # new baseline
 
     def test_two_strikes_parks_target(self):
@@ -346,7 +350,7 @@ class TruncatedProposalInLoop(unittest.TestCase):
 # reported PASS ("import rc=0 errors=1") and the suite ran to a 1500 s timeout; iter-02 rewrote
 # whole functions and hit finish_reason=length at 12000 tokens against an 82 KB prompt.
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-GODOT = "/tmp/godot-4.7.2/Godot_v4.7.2-stable_linux.x86_64"
+GODOT = shutil.which(os.environ.get("GODOT", "godot"))
 
 
 def _fake_eval(wt, godot_out, rc=0):
@@ -413,7 +417,7 @@ class ParsePreGate(unittest.TestCase):
             self.assertTrue(r["rejected"].startswith("patch broke parse:"), r["rejected"])
             self.assertIn("Expected end of statement", L.feedback["job1"])
 
-    @unittest.skipUnless(pathlib.Path(GODOT).exists(), "godot not installed")
+    @unittest.skipUnless(GODOT, "godot not installed")
     def test_check_only_on_real_godot(self):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)
@@ -494,7 +498,7 @@ class SearchLocate(unittest.TestCase):
         self.assertEqual(why, "quote-insensitive")
         self.assertEqual(src[span[0]:span[1]], '_vis[id] = {"pos": start, "path": [], "goal": String(g["node"]) + str(g["point"]),')
         e = rec["p3-job1c-zebra-reservation"]                   # curly quotes, line repeated in 2 functions
-        self.assertIn("2 times", core.locate(src, e["search"])[1])
+        self.assertIn("3 times", core.locate(src, e["search"])[1])  # 2 before 887ca23 added _advance_walker
         span, why = core.locate(src, e["search"], "_update_background")
         self.assertEqual((why, src[span[0]:span[1]]), ("quote-normalised", 'var path_now: Array = v["path"]'))
         self.assertGreater(span[0], core.func_span(src, "_update_background")[0])
@@ -666,7 +670,7 @@ class RepairPass(unittest.TestCase):
         (jobs / "j.yaml").write_text("edit_mode: whole_function\nallow_new_functions: true\ncontext_files: [scripts/w.gd]\n")
         cfg = {"repo": str(repo), "base_branch": "loop/base", "worktree": str(pathlib.Path(d) / "wt"),
                "runs_dir": str(pathlib.Path(d) / "runs"), "spec": str(pathlib.Path(d) / "none.yaml"),
-               "author": "Maruthi Prithivirajan <maruthiprithivi@gmail.com>", "allowed_edit_prefixes": ["scripts/"],
+               "author": "Loop Test <loop-test@example.invalid>", "allowed_edit_prefixes": ["scripts/"],
                "endpoints": [], "limits": {}, "checks": [], "llm": {},
                "targets": [{"id": "job1", "kind": "fix", "job": "j.yaml", "checks": ["t"]}], "stop": {"clock_times": []}}
         L = loop.Loop(cfg, "test")
@@ -683,6 +687,7 @@ class RepairPass(unittest.TestCase):
             self.calls.append(("repair", (perr, offending)))
             return proposals[1], meta
         L.propose_fix, L.repair_fix = fake_propose, fake_repair
+        L._test_calls = self.calls
         gate_iter = iter(gates)
         L.parse_gate = lambda changed: next(gate_iter)
         L.eval_quick = lambda tag: {"results": quick or {"t": P}, "info": {}}
@@ -693,7 +698,7 @@ class RepairPass(unittest.TestCase):
         return json.dumps({"plan": "p", "functions": [{"file": "scripts/w.gd", "target": "walk", "code": code}]})
 
     def test_repair_pass_fixes_parse_and_is_accepted(self):
-        broken = "func walk(n: int) -> int:\n\tvar t := 0\n\tvar t := 1\n\treturn t\n"
+        broken = "func walk(n: int) -> int:\n\tvar t := 0\n\tt = 1 +\n\treturn t\n"   # parse error the scope gate does not see
         err = "scripts/w.gd: SCRIPT ERROR: Parse Error: There is already a variable named \"t\" declared in this scope. at: GDScript::reload (res://scripts/w.gd:7)"
         with tempfile.TemporaryDirectory() as d:
             old = loop.HERE
@@ -707,7 +712,7 @@ class RepairPass(unittest.TestCase):
             self.assertEqual([c[0] for c in self.calls], ["propose", "repair"])
             perr, offending = self.calls[1][1]
             self.assertIn("already a variable named", perr)        # exact parse error fed back
-            self.assertIn("var t := 1", offending)                  # the offending function as applied
+            self.assertIn("t = 1 +", offending)                     # the offending function as applied
             self.assertIn("func walk(", offending)
             self.assertEqual(r["repair"]["parse_gate"], "ok")
             self.assertIn("t += i * 2", (L.wt / "scripts/w.gd").read_text())
@@ -756,7 +761,7 @@ class RepairPass(unittest.TestCase):
                 loop.sh = old
             self.assertIn("outside of a loop", why)
 
-    @unittest.skipUnless(pathlib.Path(GODOT).exists(), "godot not installed")
+    @unittest.skipUnless(GODOT, "godot not installed")
     def test_real_godot_flags_recorded_1653_iter02_and_passes_whole_function(self):
         src = (REPO_ROOT / "scripts/lessville/town_view.gd").read_text()
         with tempfile.TemporaryDirectory() as d:
@@ -883,5 +888,698 @@ class RepetitionAbort(unittest.TestCase):
         self.assertIn("degenerate repetition", core.parse_func_blocks(r["text"], r["finish"], r["usage"], "scripts/w.gd")[1])
 
 
+# ---------------------------------------------------------------- run 20261116-2054 root cause
+# ROOT-CAUSE-job1a-arc-follower.md (2054): the follower's 'for i' shadowed the outer per-agent loop iterator; the repair
+# shadowed 'var a'; and the repair was blocked because the helper added by the first pass counted as "not shown".
+class ScopeNames(unittest.TestCase):
+    def test_recorded_2054_redeclarations_flagged_precisely(self):
+        first = (FIX / "run-20261116-2054-first-update_walkers.gd").read_text()
+        rep = (FIX / "run-20261116-2054-repaired-update_walkers.gd").read_text()
+        e1 = core.scope_redeclarations(first)
+        self.assertTrue(any("'i'" in e and "for" in e for e in e1), e1)
+        e2 = core.scope_redeclarations(rep)
+        self.assertTrue(any("'a'" in e for e in e2), e2)
+        self.assertRegex(e1[0], r"line \d+")
+
+    def test_current_town_view_has_no_redeclarations(self):
+        src = (REPO_ROOT / "scripts/lessville/town_view.gd").read_text()
+        for m in core._FUNC.finditer(src):
+            a, b = core.func_decl_span(src, m.group(1))
+            self.assertEqual(core.scope_redeclarations(src[a:b]), [], m.group(1))
+
+    def test_siblings_ok_params_and_nested_flagged(self):
+        ok = "func f(n: int) -> void:\n\tfor i in n:\n\t\tpass\n\tfor i in n:\n\t\tvar x := 1\n\tif n > 1:\n\t\tvar x := 2\n"
+        self.assertEqual(core.scope_redeclarations(ok), [])
+        bad = "func f(n: int, v: Dictionary) -> void:\n\tvar t := 0\n\tfor i in n:\n\t\tvar n := 2\n\t\tif t > 0:\n\t\t\tvar t := 1\n"
+        errs = core.scope_redeclarations(bad)
+        self.assertEqual(len(errs), 2, errs)
+        self.assertIn("'n'", errs[0])
+        self.assertIn("parameter", errs[0])
+        self.assertIn("'t'", errs[1])
+
+    def test_declared_names_lists_params_locals_loop_vars(self):
+        src = (REPO_ROOT / "scripts/lessville/town_view.gd").read_text()
+        a, b = core.func_decl_span(src, "_update_walkers")
+        names = core.declared_names(src[a:b])
+        for n in ("delta", "agents", "speed", "i", "a", "id", "g", "v", "path_now", "budget", "start_pos"):
+            self.assertIn(n, names)
+        a, b = core.func_decl_span(src, "_advance_walker")
+        self.assertEqual(core.declared_names(src[a:b])[:3], ["v", "budget", "min_dist"])
+
+    def test_job1a_targets_only_advance_walker_and_lists_names(self):
+        job = loop.yaml.safe_load((pathlib.Path(__file__).resolve().parent / "jobs" / "job1a-arc-follower.yaml").read_text())
+        self.assertEqual(job.get("editable_funcs"), {"scripts/lessville/town_view.gd": ["_advance_walker"]})
+        cfg = loop.load_cfg(loop.DEFAULT_CFG)
+        t = next(x for x in cfg["targets"] if x["id"].startswith("job1a"))
+        L = loop.Loop.__new__(loop.Loop)
+        L.cfg, L.wt, L.feedback = cfg, REPO_ROOT, {}
+        prompt = L.build_fix_prompt(t, {"suite.arc_follow": F})
+        self.assertIn("Functions you may replace: scripts/lessville/town_view.gd: _advance_walker.", prompt)
+        self.assertIn("Names already declared", prompt)
+        self.assertIn("_advance_walker: v, budget, min_dist", prompt)
+        self.assertIn("func _update_walkers", prompt)   # shown read-only, for the call sites
+
+
+class RepairScope(unittest.TestCase):
+    """Iteration-level: helpers added by the first pass are replaceable in the repair; scope gate feeds the repair."""
+
+    def _loop(self, d, proposals, gates):
+        L = RepairPass()._loop(d, proposals, gates)
+        (L._jobs_dir / "j.yaml").write_text("edit_mode: whole_function\nanswer_format: code_blocks\nallow_new_functions: true\n"
+                                            "context_files: [scripts/w.gd]\ncontext_funcs: {scripts/w.gd: [walk]}\neditable_funcs: {scripts/w.gd: [walk]}\n")
+        return L
+
+    def test_helper_from_first_pass_is_replaceable_in_repair(self):
+        helper = "static func _h(x: int) -> int:\n\treturn x\n"
+        first = ("### TARGET: walk\n```gdscript\nfunc walk(n: int) -> int:\n\treturn _h(n) +\n```\n"
+                 "### TARGET: _h\n```gdscript\n" + helper + "```\n")
+        second = ("### TARGET: walk\n```gdscript\n" + WF_NEW + "```\n"
+                  "### TARGET: _h\n```gdscript\nstatic func _h(x: int) -> int:\n\treturn x * 1\n```\n")
+        err = "scripts/w.gd: SCRIPT ERROR: Parse Error: Expected expression at: GDScript::reload (res://scripts/w.gd:6)"
+        with tempfile.TemporaryDirectory() as d:
+            old = loop.HERE
+            try:
+                L = self._loop(d, [first, second], [err, ""])
+                loop.HERE = L._jobs_dir.parent
+                r = L.iteration(1, {"results": {"t": F}, "info": {}})
+            finally:
+                loop.HERE = old
+            self.assertTrue(r["accepted"], r)
+            self.assertIn("return x * 1", (L.wt / "scripts/w.gd").read_text())
+
+    def test_not_shown_existing_function_still_refused(self):
+        bad = "### TARGET: other\n```gdscript\nstatic func other() -> int:\n\treturn 2\n```\n"
+        with tempfile.TemporaryDirectory() as d:
+            old = loop.HERE
+            try:
+                L = self._loop(d, [bad, bad], [""])
+                loop.HERE = L._jobs_dir.parent
+                r = L.iteration(1, {"results": {"t": F}, "info": {}})
+            finally:
+                loop.HERE = old
+            self.assertFalse(r["accepted"])
+            self.assertIn("may not be replaced", r["rejected"])
+
+    def test_scope_gate_feeds_precise_message_into_repair(self):
+        shadow = "### TARGET: walk\n```gdscript\nfunc walk(n: int) -> int:\n\tvar t := 0\n\tfor i in n:\n\t\tfor i in 2:\n\t\t\tt += i\n\treturn t\n```\n"
+        fixed = "### TARGET: walk\n```gdscript\n" + WF_NEW + "```\n"
+        with tempfile.TemporaryDirectory() as d:
+            old = loop.HERE
+            try:
+                L = self._loop(d, [shadow, fixed], ["", ""])   # Godot would also catch it; the scope gate names it first
+                loop.HERE = L._jobs_dir.parent
+                r = L.iteration(1, {"results": {"t": F}, "info": {}})
+            finally:
+                loop.HERE = old
+            self.assertTrue(r["accepted"], r)
+            perr, offending = self.calls_of(L)[1][1]
+            self.assertIn("re-declares 'i'", perr)
+            self.assertIn("res://scripts/w.gd:", perr)
+            self.assertIn("func walk(", offending)
+
+    def calls_of(self, L):
+        return L._test_calls
+
+
+class EndpointLimits(unittest.TestCase):
+    def test_blackout_applies_to_secondary_endpoint_without_fallback_flag(self):
+        cfg = {"llm": {}, "endpoints": [{"name": "b", "role": "text", "url": "http://127.0.0.1:18001/v1", "model": "m", "box": "secondary"}]}
+        old_b, old_p = loop.Limits.secondary_blackout, loop.post_json
+        loop.Limits.secondary_blackout = staticmethod(lambda: True)
+        calls = []
+        loop.post_json = lambda *a, **k: calls.append(a)
+        try:
+            class Lim:
+                sems = {"b": __import__("threading").Semaphore(2)}
+
+                def gate(self, ep, log):
+                    pass
+            with self.assertRaises(RuntimeError):
+                loop.llm(cfg, Lim(), [{"role": "user", "content": "x"}], lambda m: None, max_tokens=10)
+        finally:
+            loop.Limits.secondary_blackout, loop.post_json = old_b, old_p
+        self.assertEqual(calls, [])
+
+    def test_host_load_over_85_backs_off(self):
+        cfg = {"limits": {"backoff_s": 0, "backoff_tries": 2, "host_ssh": {"secondary": "test-host"}},
+               "endpoints": [{"name": "b", "role": "text", "url": "http://127.0.0.1:18001/v1", "model": "m", "box": "secondary"}]}
+        lim = loop.Limits(cfg)
+        lim.waiting = lambda url: 0.0
+        lim.host_load_pct = {"secondary": 91.0}.__getitem__
+        logs = []
+        with self.assertRaises(RuntimeError):
+            lim.gate(cfg["endpoints"][0], logs.append)
+        self.assertTrue(any("load=91%" in l for l in logs), logs)
+        lim.host_load_pct = {"secondary": 40.0}.__getitem__
+        lim.gate(cfg["endpoints"][0], logs.append)   # passes
+
+
+# ---------------------------------------------------------------- run 20261117-1939 root cause
+# ROOT-CAUSE-job1a-arc-follower.md (1939): thinking off -> the model reasoned in 88 comment lines (7053 chars > cap 6000);
+# with the comments stripped the follower hung the suite (unbounded while).  Fix: capped thinking, comment-free size cap
+# (+ long comment runs stripped), and a seconds-long _advance_walker behaviour pre-gate with a deadline.
+def _fake_lim(name):
+    class Lim:
+        sems = {name: __import__("threading").Semaphore(2)}
+
+        def gate(self, ep, log):
+            pass
+    return Lim()
+
+
+class ThinkingBudget(unittest.TestCase):
+    CFG = {"llm": {}, "endpoints": [{"name": "e", "role": "text", "url": "http://x", "model": "m"}]}
+
+    def _run(self, streams, think_budget=2048, wall_s=None, token_counter=None, clock=None, max_tokens=8192):
+        bodies, sent = [], {"n": 0}
+
+        def fake_stream(url, body, timeout):
+            bodies.append(body)
+            for c in streams[len(bodies) - 1]:
+                sent["n"] += 1
+                yield c
+        old = loop.post_stream
+        loop.post_stream = fake_stream
+        try:
+            r = loop.llm(self.CFG, _fake_lim("e"), [{"role": "user", "content": "q"}], lambda m: None,
+                         max_tokens=max_tokens, thinking=True, stream=True, think_budget=think_budget,
+                         wall_s=wall_s, token_counter=token_counter, clock=clock)
+        finally:
+            loop.post_stream = old
+        return r, bodies, sent
+
+    def test_thinking_capped_then_closed_and_answered(self):
+        # Each chunk reports usage.reasoning_tokens (the server count). The cap must use that, not the delta index.
+        think = [{"choices": [{"delta": {"reasoning": f"step {k} of the pop bookkeeping. "}, "finish_reason": None}],
+                  "usage": {"completion_tokens_details": {"reasoning_tokens": k + 1}}} for k in range(5000)]
+        ans = [{"choices": [{"delta": {"content": BLOCKS_OK}, "finish_reason": None}]},
+               {"choices": [{"delta": {}, "finish_reason": "stop"}]}, {"choices": [], "usage": {"completion_tokens": 300}}]
+        r, bodies, sent = self._run([think, ans])
+        self.assertEqual(len(bodies), 2)
+        self.assertLess(sent["n"], 2100 + len(ans))                 # first stream cut at the budget
+        self.assertTrue(bodies[0]["chat_template_kwargs"]["enable_thinking"])
+        b2 = bodies[1]
+        self.assertTrue(b2["continue_final_message"])
+        self.assertFalse(b2["add_generation_prompt"])
+        last = b2["messages"][-1]
+        self.assertEqual(last["role"], "assistant")
+        self.assertTrue(last["content"].startswith("<think>\n") and last["content"].endswith("</think>\n\n"))
+        self.assertLessEqual(b2["max_tokens"], 8192 - 2048)
+        self.assertEqual(r["finish"], "stop")
+        self.assertTrue(r["usage"]["thinking_capped"])
+        self.assertIn("step 10 of", r["reasoning"])                 # raw reasoning kept
+        self.assertEqual(core.parse_func_blocks(r["text"], r["finish"], r["usage"], "scripts/w.gd")[1], "ok (code blocks)")
+
+    def test_thinking_within_budget_single_call(self):
+        one = [{"choices": [{"delta": {"reasoning": f"plan step {k}. "}, "finish_reason": None}]} for k in range(50)]
+        one += [{"choices": [{"delta": {"content": BLOCKS_OK}, "finish_reason": "stop"}]}]
+        r, bodies, _ = self._run([one])
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual((r["finish"], r["text"]), ("stop", BLOCKS_OK))
+        self.assertFalse(r["usage"].get("thinking_capped"))
+
+    def test_job1a_fix_request_uses_capped_thinking_and_blocks(self):
+        cfg = loop.load_cfg(loop.DEFAULT_CFG)
+        t = next(x for x in cfg["targets"] if x["id"].startswith("job1a"))
+        seen = {}
+
+        def fake_llm(cfg_, limits, messages, log, **kw):
+            seen.update(kw)
+            return {"text": BLOCKS_OK, "finish": "stop", "usage": {}, "model": "m", "endpoint": "e", "secs": 0}
+        with tempfile.TemporaryDirectory() as d:
+            L = loop.Loop.__new__(loop.Loop)
+            L.cfg, L.wt, L.feedback, L.cur_dir, L.limits, L.log = cfg, REPO_ROOT, {}, pathlib.Path(d), None, lambda m: None
+            old = loop.llm
+            loop.llm = fake_llm
+            try:
+                L.propose_fix(t, {"suite.arc_follow": F})
+            finally:
+                loop.llm = old
+        self.assertTrue(seen["thinking"])
+        self.assertEqual(seen["think_budget"], 6144)
+        self.assertEqual(seen["wall_s"], 240)
+        self.assertTrue(seen["stream"])
+        self.assertIsNone(seen["response_format"])
+        self.assertLessEqual(seen["max_tokens"], 12288)
+        # Continuation keeps a 6144-token answer budget: max_tokens - think_budget.
+        self.assertGreaterEqual(seen["max_tokens"] - seen["think_budget"], 6144)
+
+
+    def test_thinking_cap_trips_on_server_usage_tokens_not_deltas(self):
+        """L-0052: a few fat chunks can exceed the cap while the delta count stays far below it."""
+        budget = 256
+        think = []
+        for k in range(400):
+            # ~40 tokens reported per delta; 7 chunks already exceed 256.
+            think.append({"choices": [{"delta": {"reasoning": f"edge case {k} of the bookkeeping. "}, "finish_reason": None}],
+                          "usage": {"completion_tokens_details": {"reasoning_tokens": (k + 1) * 40}}})
+        ans = [{"choices": [{"delta": {"content": BLOCKS_OK}, "finish_reason": "stop"}]}]
+        # token_counter would lie if used (1 token total); usage must win.
+        r, bodies, sent = self._run([think, ans], think_budget=budget, token_counter=lambda s: 1)
+        self.assertEqual(len(bodies), 2)
+        self.assertLessEqual(sent["n"] - len(ans), 10)          # aborted well before 400 deltas
+        self.assertTrue(r["usage"]["thinking_capped"])
+        self.assertEqual(r["usage"]["thinking_token_source"], "usage")
+        self.assertGreater(r["usage"]["thinking_tokens"], budget)
+        self.assertEqual(r["usage"]["thinking_finish"], "thinking_budget")
+        self.assertEqual(r["text"], BLOCKS_OK)
+
+    def test_thinking_cap_trips_on_tokenizer_when_usage_absent(self):
+        budget = 50
+        think = [{"choices": [{"delta": {"reasoning": f"word{k} "}, "finish_reason": None}]} for k in range(400)]
+        ans = [{"choices": [{"delta": {"content": BLOCKS_OK}, "finish_reason": "stop"}]}]
+        r, bodies, sent = self._run([think, ans], think_budget=budget, token_counter=lambda s: len(s.split()))
+        self.assertEqual(len(bodies), 2)
+        self.assertLessEqual(sent["n"] - len(ans), budget + 2)
+        self.assertEqual(r["usage"]["thinking_token_source"], "tokenizer")
+        self.assertGreater(r["usage"]["thinking_tokens"], budget)
+        self.assertTrue(r["usage"]["thinking_capped"])
+        self.assertEqual(r["text"], BLOCKS_OK)
+
+    def test_thinking_cap_does_not_trip_on_delta_count_alone(self):
+        """3000 deltas but only 10 tokenizer tokens: must not abort (the 20261120-0811 failure, inverted)."""
+        think = [{"choices": [{"delta": {"reasoning": "."}, "finish_reason": None}]} for k in range(3000)]
+        think += [{"choices": [{"delta": {"content": BLOCKS_OK}, "finish_reason": "stop"}]}]
+        r, bodies, sent = self._run([think], think_budget=2048, token_counter=lambda s: 10)
+        self.assertEqual(len(bodies), 1)
+        self.assertGreater(sent["n"], 2048)                     # streamed past the old delta cap
+        self.assertFalse(r["usage"].get("thinking_capped"))
+        self.assertEqual(r["text"], BLOCKS_OK)
+        self.assertEqual(r["finish"], "stop")
+
+    def test_thinking_wall_clock_trips_at_240s(self):
+        # Fake clock: first two reasoning chunks at t=0, then jump past 240 s.
+        times = iter([0.0, 0.0, 0.0, 241.0, 241.0, 242.0, 243.0])
+
+        def fake_clock():
+            try:
+                return next(times)
+            except StopIteration:
+                return 300.0
+        think = [{"choices": [{"delta": {"reasoning": f"step {k} "}, "finish_reason": None}]} for k in range(5000)]
+        ans = [{"choices": [{"delta": {"content": BLOCKS_OK}, "finish_reason": "stop"}]}]
+        r, bodies, sent = self._run([think, ans], think_budget=6144, wall_s=240,
+                                    token_counter=lambda s: 1, clock=fake_clock)
+        self.assertEqual(len(bodies), 2)
+        self.assertLess(sent["n"] - len(ans), 10)               # first stream cut by the wall, not the 6144 budget
+        self.assertTrue(r["usage"]["thinking_capped"])
+        self.assertEqual(r["usage"]["thinking_finish"], "thinking_wall")
+        self.assertEqual(r["text"], BLOCKS_OK)
+        last = bodies[1]["messages"][-1]
+        self.assertTrue(last["content"].startswith("<think>\n") and last["content"].endswith("</think>\n\n"))
+
+
+class CommentCap(unittest.TestCase):
+
+    def test_code_chars_ignores_comment_lines(self):
+        code = "func f() -> void:\n" + "\t# thinking aloud about pops\n" * 200 + "\tpass\n"
+        self.assertEqual(core.code_chars(code), len("func f() -> void:\n\tpass\n"))
+
+    def test_strip_comment_runs_is_conservative(self):
+        code = ("func f() -> void:\n\t# one note stays\n\tvar x := 1\n\t# a\n\t# b\n\t# c\n\t\t# d\n\tx += 1\n"
+                "\tvar s := \"# not a comment\"\n")
+        out = core.strip_comment_runs(code)
+        self.assertIn("# one note stays", out)
+        self.assertNotIn("# a", out)
+        self.assertNotIn("# d", out)
+        self.assertIn('"# not a comment"', out)
+        self.assertEqual([l for l in out.split("\n") if not l.strip().startswith("#")],
+                         [l for l in code.split("\n") if not l.strip().startswith("#")])
+        tq = 'func g() -> String:\n\treturn """\n# a\n# b\n# c\n"""\n'
+        self.assertEqual(core.strip_comment_runs(tq), tq)            # multi-line strings: left alone
+
+    def test_iteration_cap_counts_code_not_comments(self):
+        big = ("### TARGET: walk\n```gdscript\nfunc walk(n: int) -> int:\n" + "\t# Wait, if we pop, the next one becomes the first one.\n" * 140 +
+               "\tvar t := 0\n\tfor i in n:\n\t\tt += i * 2\n\treturn t\n```\n")
+        with tempfile.TemporaryDirectory() as d:
+            old = loop.HERE
+            try:
+                L = RepairScope()._loop(d, [big, big], [""])
+                L.cfg["llm"] = {"fix_max_func_chars": 6000, "fix_max_total_func_chars": 12000}
+                loop.HERE = L._jobs_dir.parent
+                r = L.iteration(1, {"results": {"t": F}, "info": {}})
+            finally:
+                loop.HERE = old
+            self.assertTrue(r["accepted"], r)
+            out = (L.wt / "scripts/w.gd").read_text()
+            self.assertNotIn("Wait, if we pop", out)                  # long comment run stripped before apply
+            self.assertIn("t += i * 2", out)
+
+
+class BehaviourGate(unittest.TestCase):
+    SCRIPT = "res://tools/advance_walker_check.gd"
+
+    def _ev(self):
+        ev = loop.Evaluator.__new__(loop.Evaluator)
+        ev.cfg, ev.wt, ev.godot = {}, REPO_ROOT, GODOT
+        return ev
+
+    @unittest.skipUnless(GODOT, "godot not installed")
+    def test_current_advance_walker_passes(self):
+        self.assertEqual(self._ev().behaviour_check(self.SCRIPT, 10), "")
+
+    @unittest.skipUnless(GODOT, "godot not installed")
+    def test_recorded_1939_follower_hang_is_reported_within_deadline(self):
+        import time
+        t0 = time.time()
+        why = self._ev().behaviour_check(self.SCRIPT, 4, env={"LESSVILLE_WALKER_SCRIPT": str(FIX / "run-20261117-1939-hang.town_view.gd")})
+        self.assertLess(time.time() - t0, 15)
+        self.assertIn("HANG", why)
+        self.assertIn("did not finish within 4s", why)
+
+    @unittest.skipUnless(GODOT, "godot not installed")
+    def test_wrong_corner_carry_fails_with_tick(self):
+        src = (REPO_ROOT / "scripts/lessville/town_view.gd").read_text()
+        a = src.index("func _advance_walker(")
+        bad = src[:a] + src[a:].replace("\t\t\tbudget -= d\n", "\t\t\tbudget = 0.0\n", 1)
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d) / "nocarry.gd"
+            p.write_text(bad)
+            why = self._ev().behaviour_check(self.SCRIPT, 10, env={"LESSVILLE_WALKER_SCRIPT": str(p)})
+        self.assertIn("agent L-path: tick 15", why)
+
+    def test_timeout_message_without_godot(self):
+        ev = self._ev()
+        old = loop.sh
+        loop.sh = lambda *a, **k: (124, "TIMEOUT after 5s\n")
+        try:
+            why = ev.behaviour_check(self.SCRIPT, 5)
+        finally:
+            loop.sh = old
+        self.assertIn("HANG", why)
+
+    def test_behaviour_failure_goes_to_repair(self):
+        good = "### TARGET: walk\n```gdscript\n" + WF_NEW + "```\n"
+        with tempfile.TemporaryDirectory() as d:
+            old = loop.HERE
+            try:
+                L = RepairScope()._loop(d, [good, good], ["", ""])
+                (L._jobs_dir / "j.yaml").write_text((L._jobs_dir / "j.yaml").read_text() + "behaviour_check: res://tools/x.gd\nbehaviour_timeout_s: 5\n")
+                msgs = iter(["behaviour check: HANG: _advance_walker did not finish within 5s (res://scripts/w.gd:5)", ""])
+                L.behaviour_gate = lambda job: next(msgs)
+                loop.HERE = L._jobs_dir.parent
+                r = L.iteration(1, {"results": {"t": F}, "info": {}})
+            finally:
+                loop.HERE = old
+            self.assertTrue(r["accepted"], r)
+            perr, offending = L._test_calls[1][1]
+            self.assertIn("HANG", perr)
+            self.assertIn("func walk(", offending)
+
+    def test_job1a_declares_behaviour_check(self):
+        job = loop.yaml.safe_load((pathlib.Path(__file__).resolve().parent / "jobs" / "job1a-arc-follower.yaml").read_text())
+        self.assertEqual(job.get("behaviour_check"), self.SCRIPT)
+        self.assertLessEqual(int(job.get("behaviour_timeout_s", 99)), 10)
+
+
+class GodotApiFactsAndPlanCodeSplit(unittest.TestCase):
+    """Run 20261120-1034 / L-0056 / G21: Godot 4.7.2 API facts in the prompt and repair hint,
+    plus a short PLAN call then a CODE call (Maruthi 21 Nov: API-facts prompt and plan/code split)."""
+
+    PLAN_OK = (
+        "TARGET: _advance_walker\n"
+        "HELPER: static func _poly_point(poly: Array, s: float) -> Vector2\n"
+        "APPROACH: rebuild poly when the path Array changes, advance s by budget, pop_front spent waypoints.\n"
+        "ENCLOSING: v, budget, min_dist\n"
+        "TYPES: v: Dictionary, budget: float, min_dist: float, s: float, poly: Array, first_index: int\n"
+    )
+
+    def _job1a_loop(self, d=None):
+        cfg = loop.load_cfg(loop.DEFAULT_CFG)
+        L = loop.Loop.__new__(loop.Loop)
+        L.cfg, L.wt, L.feedback = cfg, REPO_ROOT, {}
+        if d is not None:
+            L.cur_dir = pathlib.Path(d)
+            L.limits = None
+            L.log = lambda m: None
+        return L, next(x for x in cfg["targets"] if x["id"].startswith("job1a"))
+
+    def test_config_enables_plan_code_split(self):
+        cfg = loop.load_cfg(loop.DEFAULT_CFG)
+        self.assertTrue(cfg["llm"].get("fix_plan_code_split"))
+
+    def test_fix_prompt_includes_godot_472_api_facts(self):
+        L, t = self._job1a_loop()
+        prompt = L.build_fix_prompt(t, {"suite.arc_follow": F})
+        self.assertIn("is_finite() is a global function, not a float method", prompt)
+        self.assertIn("is_finite(x)", prompt)
+        self.assertIn("never x.is_finite()", prompt)
+        self.assertIn("Never use untyped :=", prompt)
+        self.assertIn("explicit type", prompt)
+
+    def test_repair_hint_includes_godot_472_api_facts_and_exact_parser_error(self):
+        perr = 'scripts/lessville/town_view.gd: SCRIPT ERROR: Parse Error: Cannot find member "is_finite" in base "float". at: GDScript::reload (res://scripts/lessville/town_view.gd:519)'
+        offending = "func _advance_walker(v, budget, min_dist) -> void:\n\tif not old_s.is_finite():\n\t\treturn\n"
+        seen = []
+
+        def fake_llm(cfg_, limits, messages, log, **kw):
+            seen.append(messages)
+            return {"text": BLOCKS_OK, "finish": "stop", "usage": {}, "model": "m", "endpoint": "e", "secs": 0}
+
+        with tempfile.TemporaryDirectory() as d:
+            L, t = self._job1a_loop(d)
+            old = loop.llm
+            loop.llm = fake_llm
+            try:
+                L.repair_fix(t, BLOCKS_OK, perr, offending, out_dir=pathlib.Path(d))
+            finally:
+                loop.llm = old
+            msg = (pathlib.Path(d) / "repair.prompt.txt").read_text()
+        self.assertIn(perr, msg)
+        self.assertIn("is_finite() is a global function, not a float method", msg)
+        self.assertIn("is_finite(x)", msg)
+        self.assertIn("Never use untyped :=", msg)
+        self.assertIn("explicit type", msg)
+        # The exact parser error is also in the last user turn of the repair call.
+        self.assertTrue(seen)
+        self.assertIn(perr, seen[0][-1]["content"])
+
+    def test_propose_fix_makes_plan_call_then_code_call(self):
+        calls = []
+
+        def fake_llm(cfg_, limits, messages, log, **kw):
+            calls.append({"messages": messages, "kw": dict(kw)})
+            if len(calls) == 1:
+                return {"text": self.PLAN_OK, "finish": "stop", "usage": {}, "model": "m", "endpoint": "e", "secs": 1, "reasoning": ""}
+            return {"text": BLOCKS_OK, "finish": "stop", "usage": {}, "model": "m", "endpoint": "e", "secs": 2, "reasoning": ""}
+
+        with tempfile.TemporaryDirectory() as d:
+            L, t = self._job1a_loop(d)
+            old = loop.llm
+            loop.llm = fake_llm
+            try:
+                text, meta = L.propose_fix(t, {"suite.arc_follow": F}, out_dir=pathlib.Path(d))
+            finally:
+                loop.llm = old
+            plan_txt = (pathlib.Path(d) / "plan.txt").read_text()
+            code_prompt = (pathlib.Path(d) / "prompt.txt").read_text()
+            plan_prompt = (pathlib.Path(d) / "plan.prompt.txt").read_text()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(plan_txt, self.PLAN_OK)
+        self.assertEqual(text, BLOCKS_OK)
+        # PLAN call asks for target, approach, enclosing names and types — not function bodies.
+        for needle in ("TARGET:", "APPROACH:", "ENCLOSING:", "TYPES:"):
+            self.assertIn(needle, plan_prompt)
+        self.assertIn("is_finite() is a global function, not a float method", plan_prompt)
+        self.assertIn("Do not write any GDScript yet", plan_prompt)
+        self.assertNotIn("### TARGET:", plan_prompt)
+        # CODE call implements that plan and uses whole-function fences; facts stay present.
+        self.assertIn(self.PLAN_OK.strip(), code_prompt)
+        self.assertIn("### TARGET:", code_prompt)
+        self.assertIn("is_finite() is a global function, not a float method", code_prompt)
+        self.assertIn("Never use untyped :=", code_prompt)
+        # Token-accurate thinking cap and 240s wall on both calls; code keeps the 70fbc15 budgets.
+        self.assertEqual(calls[0]["kw"]["think_budget"], 2048)
+        self.assertEqual(calls[0]["kw"]["wall_s"], 240)
+        self.assertTrue(calls[0]["kw"]["thinking"])
+        self.assertTrue(calls[0]["kw"]["stream"])
+        self.assertLessEqual(calls[0]["kw"]["max_tokens"], 4096)
+        self.assertEqual(calls[1]["kw"]["think_budget"], 6144)
+        self.assertEqual(calls[1]["kw"]["wall_s"], 240)
+        self.assertTrue(calls[1]["kw"]["thinking"])
+        self.assertTrue(calls[1]["kw"]["stream"])
+        self.assertIsNone(calls[1]["kw"]["response_format"])
+        self.assertLessEqual(calls[1]["kw"]["max_tokens"], 12288)
+        self.assertGreaterEqual(calls[1]["kw"]["max_tokens"] - calls[1]["kw"]["think_budget"], 6144)
+
+    def test_truncated_plan_skips_the_code_call(self):
+        calls = []
+
+        def fake_llm(cfg_, limits, messages, log, **kw):
+            calls.append(kw)
+            return {"text": "", "finish": "length", "usage": {"completion_tokens": 4096}, "model": "m", "endpoint": "e", "secs": 1}
+
+        with tempfile.TemporaryDirectory() as d:
+            L, t = self._job1a_loop(d)
+            old = loop.llm
+            loop.llm = fake_llm
+            try:
+                text, meta = L.propose_fix(t, {"suite.arc_follow": F}, out_dir=pathlib.Path(d))
+            finally:
+                loop.llm = old
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(meta["finish"], "length")
+        self.assertEqual(text, "")
+
+
+
+
+
+class TokenizerPreflightAndGallery(unittest.TestCase):
+    """Fail-fast tokenizer check and slash-safe gallery names (runs 20261121-1200 / 20261121-1212)."""
+
+    def test_preflight_tokenizer_fails_when_file_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            missing = pathlib.Path(d) / "nope.json"
+            with self.assertRaises(FileNotFoundError) as ctx:
+                loop.preflight_tokenizer({"llm": {"tokenizer": str(missing)}})
+            self.assertIn("preflight", str(ctx.exception))
+            self.assertIn("nope.json", str(ctx.exception))
+
+    def test_preflight_tokenizer_ok_when_file_exists(self):
+        with tempfile.TemporaryDirectory() as d:
+            tok = pathlib.Path(d) / "tok.json"
+            tok.write_text("{}")
+            self.assertEqual(loop.preflight_tokenizer({"llm": {"tokenizer": str(tok)}}), tok)
+
+    def test_start_fails_fast_when_tokenizer_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            cfgp = d / "cfg.yaml"
+            cfgp.write_text(
+                "runs_dir: %s\nllm:\n  tokenizer: %s\n" % (d / "runs", d / "missing-tokenizer.json")
+            )
+            rc = loop.main(["start", "--config", str(cfgp)])
+            self.assertEqual(rc, 2)
+            self.assertFalse((d / "runs" / "current.json").exists())
+
+    def test_gallery_label_with_slash_writes_flat_files(self):
+        """label 'iter-01/after' must not create gallery/iter-01/ (the 20261121-1212 FileNotFound)."""
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d)
+            crossings = out / "crossings"
+            crossings.mkdir()
+            frame = crossings / "frame-crossing_west-0036.03.png"
+            Image.new("RGB", (80, 80), (20, 20, 20)).save(frame)
+            meta = {"moments": [{
+                "count": 1, "crossing": "crossing_west", "t": 36.03,
+                "frames": [{"path": str(frame), "t": 36.03, "people": []}],
+            }]}
+            (crossings / "crossings-meta.json").write_text(json.dumps(meta))
+            cfg = {
+                "godot": "/bin/false",
+                "gallery": {
+                    "crossing_boxes": {"crossing_west": [0, 0, 40, 40]},
+                    "crossing_ask": "ask",
+                    "extra_crops": {},
+                },
+            }
+            ev = loop.Evaluator(cfg, out, limits=None, log=lambda *a, **k: None)
+            items = ev.gallery(out, "iter-01/after")
+            gdir = out / "gallery"
+            expected = gdir / "iter-01-after-crossing_west-m0-t36.03@4x.png"
+            self.assertTrue(expected.is_file(), "missing %s; have %s" % (expected, list(gdir.iterdir())))
+            self.assertFalse((gdir / "iter-01").exists())
+            self.assertTrue(items)
+            self.assertTrue((gdir / "index.md").is_file())
+            self.assertTrue((gdir / "iter-01-after-crossing_west-m0-motion.gif").is_file())
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class Job1cBehaviourCases(unittest.TestCase):
+    """G2 (21 Nov 14:28 SGT): job 1c behaviour-check cases in the PLAN prompt and the repair hint."""
+
+    NEEDLES = (
+        "zebra overlap pair-ticks must be 0",
+        "min footprint margin must be >= 0 px",
+        "ENTRY (24 px)",
+        "named 20 px",
+        "background 7 px",
+        "max wait 10 s",
+        "4028 pair-ticks",
+        "-39.9 px",
+        "51285",
+        "52025",
+        "52149",
+        "-40.0 px",
+        "is_finite() is a global function, not a float method",
+        "Never use untyped :=",
+        "a.distance_to(a)",
+        "waypoint",
+    )
+
+    YAML_NEEDLES = (
+        "zebra overlap pair-ticks must be 0",
+        "min footprint margin must be >= 0 px",
+        "ENTRY (24 px)",
+        "named 20 px",
+        "background 7 px",
+        "max wait 10 s",
+        "4028 pair-ticks",
+        "-39.9 px",
+        "51285",
+        "52025",
+        "52149",
+        "-40.0 px",
+        "a.distance_to(a)",
+        "waypoint",
+    )
+
+    def _job1c_loop(self, d=None):
+        cfg = loop.load_cfg(loop.DEFAULT_CFG)
+        L = loop.Loop.__new__(loop.Loop)
+        L.cfg, L.wt, L.feedback = cfg, REPO_ROOT, {}
+        if d is not None:
+            L.cur_dir = pathlib.Path(d)
+            L.limits = None
+            L.log = lambda m: None
+        return L, next(x for x in cfg["targets"] if x["id"] == "job1c-zebra-reservation")
+
+    def test_job1c_yaml_declares_behaviour_cases(self):
+        job = loop.yaml.safe_load((pathlib.Path(__file__).resolve().parent / "jobs" / "job1c-zebra-reservation.yaml").read_text())
+        cases = job.get("behaviour_cases") or ""
+        for n in self.YAML_NEEDLES:
+            self.assertIn(n, cases)
+
+    def test_plan_prompt_includes_job1c_behaviour_cases(self):
+        L, t = self._job1c_loop()
+        results = {
+            "suite.crossing_overlap": {"status": "fail", "detail": "4028 zebra overlap pair-ticks, min footprint margin -39.9 px"},
+            "sim.crossings_multihour": {"status": "fail", "detail": "seed 1: 51285 pair-ticks"},
+            "suite.arc_follow": P,
+            "suite.walkers_progress": P,
+        }
+        prompt = L.build_plan_prompt(t, results)
+        for n in self.NEEDLES:
+            self.assertIn(n, prompt, n)
+        self.assertIn("Do not write any GDScript yet", prompt)
+
+    def test_repair_hint_includes_job1c_behaviour_cases(self):
+        perr = "scripts/lessville/town_view.gd: SCRIPT ERROR: Parse Error: example"
+        offending = "func _update_walkers(dt) -> void:\n\tpass\n"
+        seen = []
+
+        def fake_llm(cfg_, limits, messages, log, **kw):
+            seen.append(messages)
+            return {"text": '{"plan": "x", "edits": []}', "finish": "stop", "usage": {}, "model": "m", "endpoint": "e", "secs": 0}
+
+        with tempfile.TemporaryDirectory() as d:
+            L, t = self._job1c_loop(d)
+            old = loop.llm
+            loop.llm = fake_llm
+            try:
+                L.repair_fix(t, "prev", perr, offending, out_dir=pathlib.Path(d))
+            finally:
+                loop.llm = old
+            msg = (pathlib.Path(d) / "repair.prompt.txt").read_text()
+        self.assertTrue(seen)
+        for n in self.NEEDLES:
+            self.assertIn(n, msg, n)
+        self.assertIn(perr, msg)
+        self.assertIn(perr, seen[0][-1]["content"])

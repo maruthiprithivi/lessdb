@@ -1,5 +1,5 @@
 {
- "source": "/workspace/shared/ai-hq/results/lessville/BL-0167/runs/20261116-1409/iter-01/proposal.txt (+ iterations.jsonl model field)",
+ "source": "run results.json and iterations.jsonl model field",
  "text": "",
  "reasoning": null,
  "finish": "length",
@@ -7,7 +7,7 @@
   "completion_tokens": 16000
  },
  "secs": 1570,
- "model_line": "qwen3.8-27b-nvfp4@megatron-qwen38 1570s 16000 tok finish=length",
+ "model_line": "qwen3.8-27b-nvfp4@primary-text 1570s 16000 tok finish=length",
  "request": {
   "max_tokens": 16000,
   "temperature": 0.2,

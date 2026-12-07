@@ -4,11 +4,11 @@ from pathlib import Path
 from collections import defaultdict
 from PIL import Image
 
-sys.path.insert(0, "/workspace/lessville-godot-src/work-attire/tools")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import attirelib as al
 import derive_attire_sprites as d
 
-CHAR = Path("/workspace/lessville-godot-src/work-attire/assets/game/characters")
+CHAR = Path(__file__).resolve().parents[1] / "assets/game/characters"
 OUT = Path("/tmp/attire-refine")
 OUT.mkdir(exist_ok=True)
 

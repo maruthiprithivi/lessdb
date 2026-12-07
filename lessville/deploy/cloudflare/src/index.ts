@@ -23,448 +23,7 @@ export interface Env {
 	DAILY_NEURON_CAP: string;
 	PUBLIC_ORIGIN: string;
 	CKPT_HOURLY_KEEP: string;
-	LESSVILLE_REALISM_PATCH: string;
 }
-
-// Legacy observer-only compatibility filter from production version
-// 366d146e-3a77-437b-b4e4-b978f7113ddb. Disabled for the current backend:
-// it rewrites authoritative shelter waits and upstairs sleep into different actions.
-// Keep the historical transform available for an explicit legacy-backend rollback.
-interface LegacyClock { minute_of_day?: number | string }
-interface LegacyAgent {
-  location?: string; station?: string; pose?: string; activity_kind?: string;
-  activity?: string; role?: string; occupation?: string; place?: string;
-}
-interface LegacyBackground { location?: string; activity?: string; target?: string }
-interface LegacyState { clock?: LegacyClock; agents?: LegacyAgent[]; background?: LegacyBackground[] }
-
-// src/realism/catalog.js
-const SEAT_STATIONS: Record<string, Set<string>> = {
-  cafe: new Set(["table1", "table2", "table3"]),
-  office: new Set(["desk"]),
-  home: new Set(["dining", "living"]),
-  school: new Set(["lecture"]),
-  gym: new Set(["bench"])
-};
-const SIT_POSES = new Set(["seat", "sit", "seated", "sit_down"]);
-const SLEEP_KINDS = new Set(["sleeping", "sleep", "asleep"]);
-const WALK_POSES = new Set(["walk", "walk_side", "walk_front", "walk_back", "run"]);
-const HOURS: Record<string, [number, number]> = {
-  cafe: [7 * 60, 21 * 60],
-  office: [9 * 60, 18 * 60],
-  school: [8 * 60, 16 * 60],
-  grocery: [8 * 60, 21 * 60],
-  gym: [6 * 60, 22 * 60]
-};
-const SLEEP_WINDOW = [22 * 60, 6 * 60 + 30];
-const CAFE_STAFF_ROLES = new Set(["Owner", "Barista"]);
-const ACTIVITY_KIND_HINTS: [string[], string][] = [
-  [["getting ready", "tidying", "exploring"], "idle"],
-  [["heading", "walking to", "on the way", "commuting"], "commuting"],
-  [["running the counter", "pulling espresso", "serving"], "serving"],
-  [["quarterly report", "focus work", "typing"], "typing"],
-  [["lecture", "studying", "exam"], "studying"],
-  [["workout", "gym"], "workout"],
-  [["cooking", "dinner with", "breakfast"], "cooking"],
-  [["asleep", "sleeping", "in bed"], "sleeping"]
-];
-function inSleepWindow(minuteOfDay: number) {
-  const [start, end] = SLEEP_WINDOW;
-  return start <= minuteOfDay || minuteOfDay < end;
-}
-function locationOpen(location: string, minuteOfDay: number) {
-  const hours = HOURS[location];
-  if (!hours) return true;
-  const [start, end] = hours;
-  return start <= minuteOfDay && minuteOfDay < end;
-}
-function isSeat(location: string, station: string) {
-  const seats = SEAT_STATIONS[location];
-  return Boolean(seats && seats.has(station));
-}
-
-// src/realism/check.js
-function modMinute(minuteOfDay: unknown) {
-  if (minuteOfDay == null) return null;
-  const n = Number(minuteOfDay);
-  if (!Number.isFinite(n)) return null;
-  return (n % (24 * 60) + 24 * 60) % (24 * 60);
-}
-function hintKind(activity: string) {
-  const text = (activity || "").toLowerCase();
-  for (const [phrases, kind] of ACTIVITY_KIND_HINTS) {
-    if (phrases.some((p) => text.includes(p))) return kind;
-  }
-  return null;
-}
-
-// src/realism/patch.js
-function fixAgent(agent: LegacyAgent, clock: LegacyClock) {
-  const a = { ...agent };
-  let loc = a.location || "";
-  let station = a.station || "";
-  let pose = a.pose || "";
-  let kind = a.activity_kind || "";
-  const activity = a.activity || "";
-  const role = a.role || a.occupation || "";
-  const minute = modMinute((clock || {}).minute_of_day);
-  const hinted = hintKind(activity);
-  const walking = /walk|heading|bus stop|on the way|commuting/i.test(activity);
-  if ((loc === "away" || station === "offmap") && (walking || WALK_POSES.has(pose) || kind === "commuting" || hinted === "commuting")) {
-    a.location = "transit";
-    a.place = "On the way";
-    a.station = "street";
-    a.pose = WALK_POSES.has(pose) ? pose : "walk_side";
-    a.activity_kind = "commuting";
-    loc = a.location;
-    station = a.station;
-    pose = a.pose;
-    kind = a.activity_kind;
-  }
-  if (hinted && hinted !== kind) {
-    if (SLEEP_KINDS.has(kind) && hinted !== "sleeping") {
-      a.activity_kind = hinted;
-      kind = hinted;
-    } else if (["commuting", "serving", "typing", "studying", "workout", "cooking"].includes(hinted)) {
-      a.activity_kind = hinted;
-      kind = hinted;
-    }
-  }
-  if (loc === "cafe" && kind === "serving" && !CAFE_STAFF_ROLES.has(role)) {
-    a.activity_kind = activity.toLowerCase().includes("caf\xE9") || activity.toLowerCase().includes("cafe") || station === "queue" ? "waiting" : "idle";
-    kind = a.activity_kind;
-    if (!a.activity || String(a.activity).startsWith("Exploring")) {
-      a.activity = station === "queue" ? "Waiting at Less Caf\xE9" : a.activity;
-    }
-  }
-  if (loc === "cafe" && kind === "serving" && CAFE_STAFF_ROLES.has(role) && station === "queue") {
-    if (/espresso/i.test(activity) || role === "Barista") {
-      a.station = "espresso";
-      a.pose = "cook";
-    } else {
-      a.station = "till";
-      a.pose = "talk";
-    }
-    station = a.station;
-    pose = a.pose;
-  }
-  if (loc === "cafe" && kind === "serving" && minute != null && !locationOpen("cafe", minute)) {
-    a.activity_kind = "idle";
-    a.activity = /clos/i.test(activity) ? activity : "Closing up";
-    a.pose = "idle";
-    kind = a.activity_kind;
-    pose = a.pose;
-  }
-  if (SLEEP_KINDS.has(kind)) {
-    const reallySleep = /asleep|sleeping|in bed/i.test(activity);
-    const night = minute == null || inSleepWindow(minute);
-    if (!reallySleep) {
-      a.activity_kind = hinted && hinted !== "sleeping" ? hinted : "idle";
-      kind = a.activity_kind;
-    } else if (!night || !["home", "away"].includes(loc)) {
-      a.activity_kind = "idle";
-      kind = "idle";
-    }
-  }
-  if (kind === "commuting") {
-    if (!["transit", "bus", "bus_stop", "town"].includes(loc)) {
-      a.location = "transit";
-      a.place = "On the way";
-      loc = a.location;
-    }
-    if (!["street", "cabin"].includes(station)) {
-      a.station = "street";
-      station = "street";
-    }
-    if (!WALK_POSES.has(pose)) {
-      a.pose = "walk_side";
-      pose = a.pose;
-    }
-  }
-  if (SIT_POSES.has(pose) && !isSeat(loc, station)) {
-    a.pose = "idle";
-    pose = "idle";
-  }
-  if (kind === "typing") {
-    a.location = "office";
-    a.station = "desk";
-    a.pose = "type";
-    a.place = a.place || "Office";
-  }
-  return a;
-}
-function fixBackground(citizens: LegacyBackground[] | undefined) {
-  if (!Array.isArray(citizens)) return citizens;
-  const out = [];
-  for (const c of citizens) {
-    const b = { ...c };
-    const loc = b.location || "";
-    const activity = (b.activity || "").toLowerCase();
-    const target = b.target || "";
-    if (activity.includes("walking") && loc === target) {
-      if (loc === "cafe") b.activity = "At Less Caf\xE9";
-      else if (loc === "home") b.activity = "At home";
-      else if (loc === "office") b.activity = "At the office";
-      else if (loc === "park") b.activity = "At Fountain Park";
-      else b.activity = `At ${loc}`;
-    } else if (activity.includes("walking") && loc === "home" && target && target !== "home") {
-      b.location = "transit";
-    }
-    out.push(b);
-  }
-  return out;
-}
-function patchStateInner(state: LegacyState) {
-  const out = structuredClone(state);
-  const clock = out.clock || {};
-  if (Array.isArray(out.agents)) {
-    out.agents = out.agents.map((a) => fixAgent(a, clock));
-  }
-  if (Object.prototype.hasOwnProperty.call(out, "background")) {
-    out.background = fixBackground(out.background);
-  }
-  return out;
-}
-function patchStateBody(body: string) {
-  try {
-    if (typeof body !== "string" || !body) return body;
-    const parsed = JSON.parse(body);
-    const patched = patchStateInner(parsed);
-    return JSON.stringify(patched);
-  } catch {
-    return body;
-  }
-}
-function realismPatchEnabled(value: unknown) {
-  if (value === true || value === 1) return true;
-  if (typeof value === "string") return value.trim() === "1" || value.trim().toLowerCase() === "true";
-  return false;
-}
-
-// Reliability behavior ported from the deployed Worker without changing its
-// cache key, timing, stale fallback, or singleton identities. Cached bodies stay raw.
-interface StateSnapshot { at: number; body: string; status: number }
-interface StateStore {
-  get(): Promise<StateSnapshot | null>;
-  put(snapshot: StateSnapshot): Promise<void>;
-}
-interface StateOptions {
-  store?: StateStore;
-  waitUntil?: (task: Promise<void>) => void;
-  realismPatch?: boolean;
-}
-interface TownFetcher { fetch(request: Request): Promise<Response> }
-interface Keepalive { ok: boolean; at: number; ms: number; error: string | null; status: number }
-
-// src/town-api.js
-const TOWN_FETCH_TIMEOUT_MS = 8e3;
-const STATE_TTL_MS = 350;
-const REFRESH_INTERVAL_MS = 5e3;
-const KEEPALIVE_FRESH_MS = 15 * 60 * 1e3;
-const STATE_SNAPSHOT_KEY = "state_snapshot";
-function budgetStateStore(budgetStub: DurableObjectStub<Budget>): StateStore {
-  return {
-    async get() {
-      return budgetStub.getStateSnapshot();
-    },
-    async put(snap: StateSnapshot) {
-      return budgetStub.putStateSnapshot(snap);
-    }
-  };
-}
-function isStateShape(body: unknown) {
-  if (typeof body !== "string" || !body) return false;
-  try {
-    const parsed = JSON.parse(body);
-    return Boolean(parsed && typeof parsed === "object" && "clock" in parsed && "agents" in parsed);
-  } catch {
-    return false;
-  }
-}
-function applyRealismPatch(body: string, enabled: boolean) {
-  if (!enabled) return body;
-  return patchStateBody(body);
-}
-function wantsRealismPatch(opts: StateOptions, defaultEnabled: boolean) {
-  if (opts && Object.prototype.hasOwnProperty.call(opts, "realismPatch")) {
-    return Boolean(opts.realismPatch);
-  }
-  return Boolean(defaultEnabled);
-}
-function createTownApi({ timeoutMs = TOWN_FETCH_TIMEOUT_MS, realismPatch = false } = {}) {
-  let stateCache: StateSnapshot | null = null;
-  let lastKeepalive: Keepalive = { ok: false, at: 0, ms: 0, error: null, status: 0 };
-  let refreshing: Promise<void> | null = null;
-  let lastRefreshAt = 0;
-  function withTimeout<T>(promise: Promise<T>, ms: number, label = "town fetch timeout") {
-    let id: ReturnType<typeof setTimeout>;
-    const timeout = new Promise<never>((_, reject) => {
-      id = setTimeout(() => reject(new Error(label)), ms);
-    });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(id));
-  }
-  async function fetchTown(town: TownFetcher, request: Request, ms = timeoutMs) {
-    return withTimeout(town.fetch(request), ms);
-  }
-  function stateHeaders(base: Record<string, string>, extra: Record<string, string> = {}) {
-    return { "content-type": "application/json", "cache-control": "no-store", ...base, ...extra };
-  }
-  async function loadShared(store?: StateStore | null) {
-    if (stateCache || !store) return stateCache;
-    try {
-      const shared = await store.get();
-      if (shared && isStateShape(shared.body)) stateCache = shared;
-    } catch {
-    }
-    return stateCache;
-  }
-  async function persist(snap: StateSnapshot, store?: StateStore | null) {
-    stateCache = snap;
-    lastRefreshAt = snap.at;
-    if (store) {
-      try {
-        await store.put(snap);
-      } catch {
-      }
-    }
-  }
-  async function refreshLive(town: TownFetcher, clean: Request, store?: StateStore | null) {
-    if (refreshing) return refreshing;
-    lastRefreshAt = Date.now();
-    refreshing = (async () => {
-      try {
-        const res = await fetchTown(town, clean, timeoutMs);
-        const body = await res.text();
-        if (res.ok && isStateShape(body)) {
-          await persist({ at: Date.now(), body, status: res.status }, store);
-        }
-      } catch {
-      } finally {
-        refreshing = null;
-      }
-    })();
-    return refreshing;
-  }
-  function scheduleRefresh(town: TownFetcher, clean: Request, store: StateStore | undefined, waitUntil?: (task: Promise<void>) => void) {
-    const due = !lastRefreshAt || Date.now() - lastRefreshAt >= REFRESH_INTERVAL_MS;
-    if (!due && refreshing) return;
-    if (!due && lastRefreshAt) return;
-    const task = refreshLive(town, clean, store);
-    if (typeof waitUntil === "function") waitUntil(task);
-  }
-  async function handleState(town: TownFetcher, clean: Request, securityHeaders: Record<string, string> = {}, opts: StateOptions = {}) {
-    const store = opts.store;
-    const waitUntil = opts.waitUntil;
-    const patchOn = wantsRealismPatch(opts, realismPatch);
-    await loadShared(store);
-    const now = Date.now();
-    if (stateCache && isStateShape(stateCache.body)) {
-      const fresh = now - stateCache.at < STATE_TTL_MS;
-      if (!fresh) scheduleRefresh(town, clean, store, waitUntil);
-      return {
-        body: applyRealismPatch(stateCache.body, patchOn),
-        status: 200,
-        headers: stateHeaders(securityHeaders, {
-          "x-lessville-state": fresh ? "fresh" : "stale"
-        })
-      };
-    }
-    try {
-      const res = await fetchTown(town, clean, timeoutMs);
-      const body = await res.text();
-      if (res.ok && isStateShape(body)) {
-        await persist({ at: Date.now(), body, status: res.status }, store);
-        return {
-          body: applyRealismPatch(body, patchOn),
-          status: 200,
-          headers: stateHeaders(securityHeaders, { "x-lessville-state": "live" })
-        };
-      }
-      return {
-        body,
-        status: res.status,
-        headers: stateHeaders(securityHeaders, { "x-lessville-state": "upstream" })
-      };
-    } catch (error) {
-      return {
-        body: JSON.stringify({ error: "The town is waking up \u2014 try again in a few seconds." }),
-        status: 503,
-        headers: stateHeaders(securityHeaders, { "retry-after": "5", "x-lessville-state": "unavailable" }),
-        error
-      };
-    }
-  }
-  async function handleProxied(town: TownFetcher, clean: Request, securityHeaders: Record<string, string> = {}) {
-    try {
-      const res = await fetchTown(town, clean);
-      return { response: res, timedOut: false as const };
-    } catch (error) {
-      return {
-        timedOut: true as const,
-        error,
-        body: JSON.stringify({ error: "The town is waking up \u2014 try again in a few seconds." }),
-        status: 503,
-        headers: stateHeaders(securityHeaders, { "retry-after": "5" })
-      };
-    }
-  }
-  async function healthz(budget: unknown, store?: StateStore) {
-    const started = Date.now();
-    await loadShared(store);
-    const state = stateCache ? { available: true, age_ms: Date.now() - stateCache.at, status: stateCache.status } : { available: false, age_ms: null, status: null };
-    const keepalive = lastKeepalive.at ? { ...lastKeepalive, age_ms: Date.now() - lastKeepalive.at } : { ok: false, at: 0, ms: 0, error: "no keepalive yet", status: 0, age_ms: null };
-    const keepaliveFresh = Boolean(keepalive.ok && keepalive.age_ms != null && keepalive.age_ms < KEEPALIVE_FRESH_MS);
-    const ok = keepaliveFresh || state.available;
-    return {
-      ok,
-      service: "lessville-worker",
-      town_fetch_timeout_ms: timeoutMs,
-      budget: budget ?? null,
-      state,
-      keepalive,
-      elapsed_ms: Date.now() - started
-    };
-  }
-  async function runKeepalive(town: TownFetcher, log: Pick<Console, "log" | "error"> = console, store: StateStore | null = null) {
-    const t0 = Date.now();
-    try {
-      const res = await fetchTown(town, new Request("http://container/api/health"));
-      const ms = Date.now() - t0;
-      if (!res.ok) {
-        lastKeepalive = { ok: false, at: Date.now(), ms, error: `status ${res.status}`, status: res.status };
-        log.error("HEALTH_FAIL", lastKeepalive);
-      } else {
-        lastKeepalive = { ok: true, at: Date.now(), ms, error: null, status: res.status };
-        log.log("keepalive", res.status, ms);
-      }
-    } catch (error) {
-      lastKeepalive = { ok: false, at: Date.now(), ms: Date.now() - t0, error: String(error), status: 0 };
-      log.error("HEALTH_FAIL", lastKeepalive);
-    }
-    try {
-      const res = await fetchTown(town, new Request("http://container/api/state"));
-      const body = await res.text();
-      if (res.ok && isStateShape(body)) {
-        await persist({ at: Date.now(), body, status: res.status }, store);
-      }
-    } catch {
-    }
-    return lastKeepalive;
-  }
-  function seedState(body: string, status = 200, at = Date.now()) {
-    stateCache = { at, body, status };
-  }
-  function getStateCache() {
-    return stateCache;
-  }
-  function getKeepalive() {
-    return lastKeepalive;
-  }
-  return { fetchTown, handleState, handleProxied, healthz, runKeepalive, seedState, getStateCache, getKeepalive, withTimeout };
-}
-
-
-const townApi = createTownApi({ timeoutMs: TOWN_FETCH_TIMEOUT_MS });
 
 const MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
 // Workers AI pricing for this model (neurons per token).
@@ -538,7 +97,7 @@ export class LessvilleAgent extends Container<Env> {
 	}
 }
 
-/** One instance ("global"): neuron accounting and the shared last-good observer snapshot. */
+/** One instance ("global"): atomic per-UTC-day neuron accounting. */
 export class Budget extends DurableObject<Env> {
 	private day() {
 		return new Date().toISOString().slice(0, 10);
@@ -563,20 +122,6 @@ export class Budget extends DurableObject<Env> {
 		const day = this.day();
 		return { day, used: (await this.ctx.storage.get<number>(day)) ?? 0, cap };
 	}
-
-	async getStateSnapshot() {
-		return (await this.ctx.storage.get<StateSnapshot>(STATE_SNAPSHOT_KEY)) ?? null;
-	}
-
-	async putStateSnapshot(snapshot: StateSnapshot) {
-		if (!snapshot || typeof snapshot.body !== "string") return;
-		await this.ctx.storage.put(STATE_SNAPSHOT_KEY, {
-			at: Number(snapshot.at) || Date.now(),
-			body: snapshot.body,
-			status: Number(snapshot.status) || 200,
-		});
-	}
-
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -754,46 +299,36 @@ async function handleCkpt(req: Request, env: Env, object: string) {
 
 // ------------------------------------------------------------------ public API proxy
 
-async function handleApi(req: Request, env: Env, url: URL, ctx: ExecutionContext) {
-  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: SECURITY_HEADERS });
-  if (req.method !== "GET") {
-    return json({ error: "This public world is observer-only: the clock and events run on their own so every visitor sees the same town." }, 403);
-  }
-  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
-  const { success } = await env.RL.limit({ key: ip });
-  if (!success) return json({ error: "Too many requests \u2014 slow down a little." }, 429, { "retry-after": "10" });
-  const town = getContainer(env.AGENT, TOWN);
-  const clean = new Request(`http://container${url.pathname}${url.search}`, { method: "GET" });
-  if (url.pathname === "/api/state") {
-    const store = budgetStateStore(env.BUDGET.get(env.BUDGET.idFromName("global")));
-    const res = await townApi.handleState(town, clean, SECURITY_HEADERS, {
-      store,
-      waitUntil: ctx && typeof ctx.waitUntil === "function" ? ctx.waitUntil.bind(ctx) : void 0,
-      realismPatch: realismPatchEnabled(env && env.LESSVILLE_REALISM_PATCH)
-    });
-    return new Response(res.body, { status: res.status, headers: res.headers });
-  }
-  const proxied = await townApi.handleProxied(town, clean, SECURITY_HEADERS);
-  if (proxied.timedOut) {
-    return new Response(proxied.body, { status: proxied.status, headers: proxied.headers });
-  }
-  const out = new Response(proxied.response.body, proxied.response);
-  out.headers.delete("access-control-allow-origin");
-  out.headers.delete("access-control-expose-headers");
-  out.headers.set("cache-control", "no-store");
-  for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
-  return out;
-}
-async function handleHealthz(env: Env) {
-  const cap = Number(env.DAILY_NEURON_CAP) || 9500;
-  const stub = env.BUDGET.get(env.BUDGET.idFromName("global"));
-  let budget: unknown = null;
-  try {
-    budget = await stub.status(cap);
-  } catch (e) {
-    budget = { error: String(e).slice(0, 200) };
-  }
-  return json(await townApi.healthz(budget, budgetStateStore(stub)));
+let stateCache: { at: number; body: string; status: number } | null = null;
+const STATE_TTL_MS = 350;
+
+async function handleApi(req: Request, env: Env, url: URL) {
+	if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: SECURITY_HEADERS });
+	if (req.method !== "GET") {
+		return json({ error: "This public world is observer-only: the clock and events run on their own so every visitor sees the same town." }, 403);
+	}
+	const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+	const { success } = await env.RL.limit({ key: ip });
+	if (!success) return json({ error: "Too many requests — slow down a little." }, 429, { "retry-after": "10" });
+	const town = getContainer(env.AGENT, TOWN);
+	const clean = new Request(`http://container${url.pathname}${url.search}`, { method: "GET" });
+	if (url.pathname === "/api/state") {
+		const now = Date.now();
+		if (stateCache && now - stateCache.at < STATE_TTL_MS) {
+			return new Response(stateCache.body, { status: stateCache.status, headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
+		}
+		const res = await town.fetch(clean);
+		const body = await res.text();
+		if (res.ok) stateCache = { at: now, body, status: res.status };
+		return new Response(body, { status: res.status, headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
+	}
+	const res = await town.fetch(clean);
+	const out = new Response(res.body, res);
+	out.headers.delete("access-control-allow-origin");
+	out.headers.delete("access-control-expose-headers");
+	out.headers.set("cache-control", "no-store");
+	for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
+	return out;
 }
 
 function simulationsDirectory() {
@@ -822,7 +357,7 @@ async function rootWithSimulationLink(req: Request, env: Env) {
 }
 
 export default {
-	async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+	async fetch(req: Request, env: Env): Promise<Response> {
 		const url = new URL(req.url);
 		try {
 			if (url.pathname === "/robots.txt") {
@@ -838,13 +373,12 @@ export default {
 				return handleCkpt(req, env, url.pathname.slice("/internal/ckpt/".length));
 			}
 			if (url.pathname.startsWith("/internal/")) return json({ error: "not found" }, 404);
-				if (url.pathname === "/api/healthz") return handleHealthz(env);
 				if (url.pathname === "/api/budget") {
 					const cap = Number(env.DAILY_NEURON_CAP) || 9500;
 					return json(await env.BUDGET.get(env.BUDGET.idFromName("global")).status(cap));
 				}
 				if (url.pathname === "/simulations" || url.pathname === "/simulations.html") return simulationsDirectory();
-				if (url.pathname.startsWith("/api/")) return handleApi(req, env, url, ctx);
+				if (url.pathname.startsWith("/api/")) return handleApi(req, env, url);
 				if (url.pathname.startsWith("/manus-storage/")) return handleBinary(req, env, url.pathname);
 				if (url.pathname === "/") return rootWithSimulationLink(req, env);
 				return withHeaders(await env.ASSETS.fetch(req));
@@ -855,8 +389,12 @@ export default {
 	},
 
 	async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
-		const store = budgetStateStore(env.BUDGET.get(env.BUDGET.idFromName("global")));
-		ctx.waitUntil(townApi.runKeepalive(getContainer(env.AGENT, TOWN), console, store));
+		ctx.waitUntil(
+			getContainer(env.AGENT, TOWN)
+				.fetch(new Request("http://container/api/health"))
+				.then((r) => console.log("keepalive", r.status))
+				.catch((e) => console.error("keepalive failed", e)),
+		);
 	},
 } satisfies ExportedHandler<Env>;
 

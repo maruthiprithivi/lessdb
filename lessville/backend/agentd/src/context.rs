@@ -101,7 +101,6 @@ impl Situation {
                 flags: Default::default(),
                 notes: Default::default(),
                 last_decision: None,
-                life: Default::default(),
             });
         let nearby_agents = world
             .agents

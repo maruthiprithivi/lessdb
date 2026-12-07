@@ -1,3 +1,3 @@
 {
-  "api_base": "http://127.0.0.1:8790"
+  "api_base": "https://agent-service.example.invalid"
 }

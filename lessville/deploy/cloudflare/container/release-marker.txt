@@ -1,4 +1,3 @@
-lessville runtime checkpoint=300s archive=168h instances=1
-build platform=linux/amd64 rust=1.96.1 image=rust@sha256:a339861ae23e9abb272cea45dfafde21760d2ce6577a70f8a926153677902663
-backend source sha256=449e1bc9da3a97141ea7ee4bb352ce7bdea54af2dbf195f71ec7dd6cadea9da0 vendor-provenance sha256=0e9e7d05b0fe5b882bc56804be3d90531474116df79800b22f75744f19fa8366 checkpoint-prefix=lessville/v3
-binary sha256=9fea632cac6909229b65370d909f699620a85d83e3933a0e21a4f98505c23edb
+lessville cost guardrail checkpoint=300s archive=168h instance=lite
+backend source checkpoint=ca18484 lessdb=private-archive 84ae452+less-agent 0367d81 retention=lessville-retention/v1 presence=deterministic:presence/v1 checkpoint-prefix=lessville/v3
+binary sha256=61042e579847c0c1e08721267c4783c1c73e5988d0e75fa35086e2b7ce04d9a2

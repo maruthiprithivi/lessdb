@@ -1,10 +1,9 @@
-# Prepare the exact vendored backend with tools/build_cloudflare_linux.py first.
-# Lessville agent service: embedded LessDB, isolated from the parent public engine.
-# One instance, five-minute checkpoints, seven-day R2 rollback window; size is in wrangler.jsonc.
-# Ubuntu 24.04 (compatible with the Debian 12 build image) with curl, tar, gzip and CA
+# Lessville agent service: embedded LessDB (reconstructed private-archive candidate, freshly re-tested).
+# Cost guardrail release: lite instance, five-minute checkpoints, seven-day R2 rollback window.
+# Ubuntu 24.04 (same glibc the binary was built against) with curl, tar, gzip and CA
 # certificates preinstalled, so the image needs no RUN step or build-time network.
-FROM buildpack-deps:noble-curl@sha256:ff017c6ddb753a820436187146da5035237aca43e0ac53cd64cf5cb18241b733
-COPY --chown=10001:10001 data/.keep /data/.keep
+FROM buildpack-deps:noble-curl
+COPY --chown=10001:10001 data/ /data/
 COPY release-marker.txt /etc/lessville-release
 # The exact tested release binary is split into ordered chunks (one image layer
 # each) because single large layer uploads were being cut off on the registry

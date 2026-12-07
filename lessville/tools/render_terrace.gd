@@ -6,7 +6,7 @@ const Attire = preload("res://scripts/lessville/attire.gd")
 func _out_dir() -> String:
 	var d := OS.get_environment("LESSVILLE_TERRACE_OUT")
 	if d.is_empty():
-		d = "/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step3-a3/terrace"
+		d = ProjectSettings.globalize_path("res://out/terrace")
 	return d
 
 func _initialize() -> void:

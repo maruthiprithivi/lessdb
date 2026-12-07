@@ -16,8 +16,7 @@ extends RefCounted
 ##
 ## Both routing (town_view._path) and containment use this same set: every
 ## pedestrian sample can be tested with contains() and the routing polyline is
-## built from corridor lines and the west crossing's directional lanes. The
-## crossing corner plaza covers the bent lane joins; tests sample route containment.
+## built from the corridor centre lines, so a route can never leave the union.
 ##
 ## All coordinates are map pixels.  contains() allows a small epsilon so a point
 ## sitting exactly on a polygon edge still counts as inside.
@@ -27,32 +26,44 @@ const EPS := 2.0
 ## Street-graph edge + half width of its sidewalk corridor (map px).
 const CORRIDORS := [
 	["A", "B", 22.0],   # home front path
-	["B", "C", 20.0],   # home corner -> office plaza
+	# B-C painted continuous band 77 px (D: p75 lows+2 / p25 highs-2),
+	# A4c (review 3 Dec 23:25): [-20, 57] = y 465..542 on the node line y=485.
+	# South edge would cover a planter (foliage top y=531, x=308..348) and a
+	# bollard (cap top y=539, x=388..400); those are cut out in HOLES, 2 px
+	# clear.  The C-junction bollard at ~(505,516) sits on C-K (pre-existing)
+	# and is not holed here.
+	["B", "C", -20.0, 57.0],
 	["B", "W", 16.0],   # west exit
 	["C", "D", 20.0],   # plaza -> office front
 	["D", "F", 16.0],   # office frontage
-	["F", "E", 18.0],   # office door
+	# Wide streets (BL-0148 D/A, 30 Nov): [a, b, lo, hi] = the continuous painted
+	# band measured from town.png (tools/pavement/retrace.py: p75 of run lows + 2,
+	# p25 of run highs - 2, never narrower than the old corridor), as signed
+	# distances along n = (-d.y, d.x) for d = unit(b - a).  Only streets whose
+	# painted band is >= 84 px (two named walkers side by side) are re-traced.
+	["F", "E", -57.75, 56.0],  # office door plaza
 	["F", "G", 14.0],   # office -> east plaza
 	["G", "H", 16.0],   # east plaza corner
-	["H", "T", 14.0],   # terrace south edge (below the planters)
+	["H", "T", -23.5, 68.0],   # terrace south edge (painted band 92 px)
 	["T", "I", 12.0],   # terrace east edge -> cafe door
 	["I", "J", 22.0],   # cafe door
-	["H", "X", 20.0],   # east exit
-	["C", "K", 22.0],   # plaza -> shelter
+	["T", "X", 16.0],   # east exit (was H-X; H-X ran along H-T's pavement, within 4 px of it)
+	["C", "K", -22.0, 68.0],   # plaza -> shelter (painted band 90 px)
 	["K", "N", 22.0],   # shelter front -> bench
-	["K", "L", 26.0],   # fountain promenade (west)
+	["K", "L", -29.75, 58.0],  # fountain promenade west (painted band 88 px)
 	["L", "M", 26.0],   # fountain promenade (east)
 	["M", "H", 22.0],   # east promenade
-	["K", "SW", 22.0],  # shelter frontage -> west crossing
-	["SW", "S", 24.0],  # west crossing -> trail gate
+	# K-SW (through the bus shelter) removed (review 30 Nov): the west crossing is
+	# reached from B across the painted west plaza (measured 117-121 px wide).
+	["SW", "SWN", -52.0, 60.0],
+	# West edge at -47 (was -52): clears the base of the bollard at map
+	# (166..184, 533..583) by 2 px (A attempt 4, review 30 Nov 11:53).
+	["SWN", "B", -47.0, 60.0],
+	["SW", "S", 24.0],  # west crossing -> trail gate (zebra only)
 ]
 
 ## Paved sidewalk areas that are not a single graph edge.
 const PLAZAS := [
-	{
-		"name": "west_crossing_corner",
-		"poly": [Vector2(191, 616), Vector2(239, 616), Vector2(239, 664), Vector2(191, 664)],
-	},
 	{
 		"name": "bus_shelter",
 		# Covered waiting area: the shelter footprint plus the pavement in front
@@ -82,6 +93,36 @@ const CROSSINGS := [
 ]
 
 
+## Painted objects standing inside a corridor band: never walkable (holes cut out
+## of the union by contains_any).  Map px, measured on town.png.
+const HOLES := [
+	{
+		"name": "kl_planter",
+		# Flower planter south of K-L (foliage 573..612 x 705..757); the K-L
+		# band's south edge (y ~720 here) cut across its top (A attempt 4).
+		"poly": [Vector2(571, 703), Vector2(613, 703), Vector2(613, 760), Vector2(571, 760)],
+	},
+	{
+		"name": "bc_planter",
+		# Shrub south of B-C (foliage 308..348 x 531..~565).  The 77 px band's
+		# south edge (y=542) cut its top; 2 px clear of the measured top (y=531).
+		"poly": [Vector2(306, 529), Vector2(350, 529), Vector2(350, 565), Vector2(306, 565)],
+	},
+	{
+		"name": "bc_bollard",
+		# Bollard south of B-C, cap top y=539 at x=388..400; 2 px clear.
+		"poly": [Vector2(385, 537), Vector2(403, 537), Vector2(403, 575), Vector2(385, 575)],
+	},
+]
+
+
+static func in_hole(p: Vector2) -> bool:
+	for h: Dictionary in HOLES:
+		if Geometry2D.is_point_in_polygon(p, PackedVector2Array(h["poly"])):
+			return true
+	return false
+
+
 ## Build the polygon list from the street-graph nodes.
 ## Returns [{kind: "sidewalk"|"crossing", name: String, poly: PackedVector2Array}].
 static func build(nodes: Dictionary) -> Array:
@@ -92,7 +133,7 @@ static func build(nodes: Dictionary) -> Array:
 		out.append({
 			"kind": "sidewalk",
 			"name": "walk_%s_%s" % [c[0], c[1]],
-			"poly": corridor(a, b, float(c[2])),
+			"poly": corridor(a, b, float(c[2])) if c.size() == 3 else corridor_lr(a, b, float(c[2]), float(c[3])),
 		})
 	for p: Dictionary in PLAZAS:
 		out.append({"kind": "sidewalk", "name": String(p["name"]), "poly": PackedVector2Array(p["poly"])})
@@ -105,6 +146,26 @@ static func build(nodes: Dictionary) -> Array:
 static func corridor(a: Vector2, b: Vector2, half: float) -> PackedVector2Array:
 	var n := (b - a).normalized().orthogonal() * half
 	return PackedVector2Array([a + n, b + n, b - n, a - n])
+
+
+## Quad from lo to hi px along n = (-d.y, d.x) of the segment a-b (d = unit(b - a)).
+static func corridor_lr(a: Vector2, b: Vector2, lo: float, hi: float) -> PackedVector2Array:
+	var d := (b - a).normalized()
+	var n := Vector2(-d.y, d.x)
+	return PackedVector2Array([a + n * lo, b + n * lo, b + n * hi, a + n * hi])
+
+
+## [lo, hi] band of edge a->b (signed along n = (-d.y, d.x)), or [] when the
+## edge has no corridor.  Symmetric corridors give [-half, half].
+static func band(na: String, nb: String) -> Array:
+	for c: Array in CORRIDORS:
+		var lo := -float(c[2]) if c.size() == 3 else float(c[2])
+		var hi := float(c[2]) if c.size() == 3 else float(c[3])
+		if c[0] == na and c[1] == nb:
+			return [lo, hi]
+		if c[0] == nb and c[1] == na:
+			return [-hi, -lo]
+	return []
 
 
 ## True when p is inside `poly`, or within `eps` of one of its edges.
@@ -122,6 +183,8 @@ static func contains(poly: PackedVector2Array, p: Vector2, eps: float = EPS) -> 
 
 ## True when any polygon in `polys` (as returned by build) contains p.
 static func contains_any(polys: Array, p: Vector2, eps: float = EPS) -> bool:
+	if in_hole(p):
+		return false
 	for entry: Dictionary in polys:
 		if contains(entry["poly"], p, eps):
 			return true
@@ -152,4 +215,25 @@ static func clamp_inside(polys: Array, p: Vector2) -> Vector2:
 				# Nudge a little toward the polygon centre so the result is not
 				# exactly on the boundary.
 				best = q.lerp(centre, 0.02)
+	if in_hole(best):
+		best = _out_of_hole(best)
 	return best
+
+
+## Nearest point just outside the hole containing p (1 px clear of its edge).
+static func _out_of_hole(p: Vector2) -> Vector2:
+	for h: Dictionary in HOLES:
+		var poly := PackedVector2Array(h["poly"])
+		if not Geometry2D.is_point_in_polygon(p, poly):
+			continue
+		var best := p
+		var best_d := INF
+		var n := poly.size()
+		for i in n:
+			var q := Geometry2D.get_closest_point_to_segment(p, poly[i], poly[(i + 1) % n])
+			if p.distance_to(q) < best_d:
+				best_d = p.distance_to(q)
+				var e := poly[(i + 1) % n] - poly[i]
+				best = q + Vector2(e.y, -e.x).normalized()  # outward for a clockwise-in-screen ring
+		return best
+	return p

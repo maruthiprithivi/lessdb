@@ -1,5 +1,4 @@
 extends Control
-const Scale = preload("res://scripts/lessville/world_scale.gd")
 const Atmosphere = preload("res://scripts/lessville/world_atmosphere.gd")
 ## Close-up of one place, drawn from the same service snapshot as the town.
 ## Characters enter at the door, walk to the station their stored activity implies
@@ -341,11 +340,11 @@ func _draw() -> void:
 		var walking := false
 		for a: Dictionary in state.get("agents", []):
 			var pr: Variant = a.get("presence")
-			if pr is Dictionary and (pr as Dictionary).get("companion") == "mochi":
+			if pr is Dictionary and String((pr as Dictionary).get("companion", "")) == "mochi":
 				walking = true
 		if not walking:
 			var dt: Texture2D = _tex["mochi_3"] if int(_anim) % 5 == 0 else _tex["mochi"]
-			draw_texture_rect(dt, Rect2(Vector2(85, 372) * s - Vector2(36, 52) * s * Scale.INTERIOR_DOG, Scale.DOG_CANVAS * s * Scale.INTERIOR_DOG), false)
+			draw_texture_rect(dt, Rect2(Vector2(85, 372) * s - Vector2(36, 52) * s * 1.1, Vector2(72, 52) * s * 1.1), false)
 	# Characters, y-sorted, with furniture overlays between sitters (behind the
 	# table/desk) and anyone standing in front of that furniture.
 	var rows := []
@@ -371,10 +370,10 @@ func _draw() -> void:
 	if location == "trail":
 		for a: Dictionary in present():
 			var pr2: Variant = a.get("presence")
-			var with_dog: bool = pr2 is Dictionary and (pr2 as Dictionary).get("companion") == "mochi"
+			var with_dog := pr2 is Dictionary and String((pr2 as Dictionary).get("companion", "")) == "mochi"
 			if String(a.get("id")) == "ama" and _iv.has("ama") and with_dog:
 				var p: Vector2 = (_iv["ama"]["pos"] as Vector2) + Vector2(-60, 10)
-				draw_texture_rect(_tex["mochi"], Rect2(p * s - Vector2(36, 52) * s * Scale.INTERIOR_DOG, Scale.DOG_CANVAS * s * Scale.INTERIOR_DOG), false)
+				draw_texture_rect(_tex["mochi"], Rect2(p * s - Vector2(36, 52) * s * 1.1, Vector2(72, 52) * s * 1.1), false)
 	if present().is_empty() and _leaving().is_empty():
 		var msg := "Nobody from Lessville is here right now."
 		if location == "bus":
@@ -447,7 +446,7 @@ func _draw_furniture_overlays(s: float) -> void:
 func _draw_sprite(key: String, feet: Vector2, s: float, alpha: float, flip: bool, scale_k: float) -> void:
 	if not _tex.has(key) or alpha <= 0.01:
 		return
-	var sz := Scale.ACTOR_CANVAS * s * Scale.INTERIOR_ACTOR * scale_k
+	var sz := Vector2(96, 112) * s * 1.2 * scale_k
 	var pos := feet * s
 	var tint := Color(1, 1, 1, alpha)
 	if flip:
@@ -462,7 +461,7 @@ func _draw_label_and_bubble(a: Dictionary, v: Dictionary, s: float, font: Font) 
 	if float(v.get("alpha", 1.0)) < 0.5:
 		return
 	var pos: Vector2 = (v["pos"] as Vector2) * s
-	var sz := Scale.ACTOR_CANVAS * s * Scale.INTERIOR_ACTOR
+	var sz := Vector2(96, 112) * s * 1.2
 	var id := String(a.get("id"))
 	var name := "%s · %s" % [a.get("name", id), a.get("activity", "")]
 	var w := minf(font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12, 260.0)

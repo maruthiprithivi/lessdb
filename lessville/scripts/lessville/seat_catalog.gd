@@ -3,10 +3,9 @@ extends RefCounted
 ## Keep math in lockstep with tools/seatlib.py.
 
 const PATH := "res://config/seats.json"
-const Scale = preload("res://scripts/lessville/world_scale.gd")
-const SPRITE := Scale.ACTOR_CANVAS
-const INTERIOR_SCALE := Scale.INTERIOR_ACTOR
-const TOWN_SCALE := Scale.TOWN_ACTOR
+const SPRITE := Vector2(96, 112)
+const INTERIOR_SCALE := 1.2
+const TOWN_SCALE := 0.62 / 0.677
 const HIP_ROW := 78.0
 
 static var _data: Dictionary = {}

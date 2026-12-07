@@ -1,0 +1,1685 @@
+{
+  "schema": "manus.game.release/v1",
+  "engineVersion": "4.7.2.stable.official.ed1daf0bf",
+  "inputs": {
+    "objectFormat": "sha1",
+    "tree": "b9425db167b2740835d90627595c83eac48bca65",
+    "entries": [
+      {
+        "path": ".gitignore",
+        "type": "file",
+        "mode": "100644",
+        "object": "30fef87c6f4fea47eeba577f52db0adcfa27f46c"
+      },
+      {
+        "path": ".manus-game-template.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "05ac4bbd1ca2b1ddbc2f431478cacb275e7c024d"
+      },
+      {
+        "path": ".manus-starter-init.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "43de7242a5ca1d045d9f6504d18eabadca4a2aae"
+      },
+      {
+        "path": "README.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "61d966d56ca8e49313fb4e042059dabdb14cefe7"
+      },
+      {
+        "path": "assets.lock.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "981eafc5b28620256797483bbf722d0087e62136"
+      },
+      {
+        "path": "assets/game/characters/ama_0.png",
+        "type": "managed",
+        "sha256": "sha256:d2c9e733ecddf2652e49bff64945ce9a7c0755dc1bc1cd1d8d3991683cea9b13"
+      },
+      {
+        "path": "assets/game/characters/ama_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "fe9c3e0a7847609789e392e475db3319ebb18ab8"
+      },
+      {
+        "path": "assets/game/characters/ama_1.png",
+        "type": "managed",
+        "sha256": "sha256:215f45d6d8a73eb6328d46f3762a8a26156bb33bfa039095bb89cb4f42567a12"
+      },
+      {
+        "path": "assets/game/characters/ama_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "e0078304b1c3b0dc3d557864b501f63044f4fe1a"
+      },
+      {
+        "path": "assets/game/characters/ama_2.png",
+        "type": "managed",
+        "sha256": "sha256:7722d28f1c39ee5f3dc424e8f0fe6fa067b1e333eecb050a80e4f06f8c3975d2"
+      },
+      {
+        "path": "assets/game/characters/ama_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "a559436756ecd65ca86396bcba6582b9bdb45b9d"
+      },
+      {
+        "path": "assets/game/characters/ama_3.png",
+        "type": "managed",
+        "sha256": "sha256:cbb7d76fe0db7b20722405b5391fe6b23468fd216d3436a831e42aee825f7c93"
+      },
+      {
+        "path": "assets/game/characters/ama_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "fe76434bbaca68fc7b57c4b2f07eaef29e735bc4"
+      },
+      {
+        "path": "assets/game/characters/ama_back_0.png",
+        "type": "managed",
+        "sha256": "sha256:2a7d6c2c559f8decf894508fe76c25b18922a0ed3b4becd2919ec9f83546e4cd"
+      },
+      {
+        "path": "assets/game/characters/ama_back_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "75972b262be73ac6aca1d6f3dec85232c1c248a3"
+      },
+      {
+        "path": "assets/game/characters/ama_back_1.png",
+        "type": "managed",
+        "sha256": "sha256:4c4d99068c7dd7cb773be2693d2db98e3796ce9cea0e68cfaa0bb71a17e10fd1"
+      },
+      {
+        "path": "assets/game/characters/ama_back_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "e5e8eb3978d92817ba12ffe60c1c477f76042c6e"
+      },
+      {
+        "path": "assets/game/characters/ama_seat_0.png",
+        "type": "managed",
+        "sha256": "sha256:2131ef29cd97ebbc4d15942c9b625a985123d8a41c832714436ac40c0d7a8150"
+      },
+      {
+        "path": "assets/game/characters/ama_seat_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "eea634e00e5c23213fb4a7624776989c07516114"
+      },
+      {
+        "path": "assets/game/characters/ama_seat_1.png",
+        "type": "managed",
+        "sha256": "sha256:28a000f7a34af12e4c12ba7c9d879284e3035a4fd1b42a4688288204e1107b97"
+      },
+      {
+        "path": "assets/game/characters/ama_seat_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "31e0cb66e7e670b82d4eaaa3cb86133368e83347"
+      },
+      {
+        "path": "assets/game/characters/bo_0.png",
+        "type": "managed",
+        "sha256": "sha256:15f418b65b8e9dea01df578cd4553989bb4e83bc5ede7347fe594757350d7275"
+      },
+      {
+        "path": "assets/game/characters/bo_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "76079d0ad52ec9c6e2e0dde93c41d9de6eea2373"
+      },
+      {
+        "path": "assets/game/characters/bo_1.png",
+        "type": "managed",
+        "sha256": "sha256:a659bbe69c3bb09887f83c52f610198b3d786e4021cbb3b7e4f988ee3f85a6bc"
+      },
+      {
+        "path": "assets/game/characters/bo_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9ae533c39f8c55147ab32d5f6f29d93ec2c0b8c6"
+      },
+      {
+        "path": "assets/game/characters/bo_2.png",
+        "type": "managed",
+        "sha256": "sha256:432d0552cc56756b0d7f47d47c7ab0ef12ced767d3572ddad0761946ca104c8f"
+      },
+      {
+        "path": "assets/game/characters/bo_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "8188232a779842d220575a363f7934b6ead5fc61"
+      },
+      {
+        "path": "assets/game/characters/bo_3.png",
+        "type": "managed",
+        "sha256": "sha256:ddafa8cc16ba200f336e90442300b943e19db8002be3706182ba97d223cb0c55"
+      },
+      {
+        "path": "assets/game/characters/bo_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "eebc1e73570a194097b6c317f0b404b991d9b104"
+      },
+      {
+        "path": "assets/game/characters/bo_back_0.png",
+        "type": "managed",
+        "sha256": "sha256:a4e6f20369337175fe13eb505516349ee524f954ea86e4b7e5eb29b8f2241142"
+      },
+      {
+        "path": "assets/game/characters/bo_back_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "d2e9575ed58a1a4fcef585fda91444ddead5e3a8"
+      },
+      {
+        "path": "assets/game/characters/bo_back_1.png",
+        "type": "managed",
+        "sha256": "sha256:dad51af3322ff7a41017f9cfa39f4c90250e5058b8773be4eb186ad1a347f635"
+      },
+      {
+        "path": "assets/game/characters/bo_back_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "6d5927ee4a7fb19bb040494c3c8ad89093614360"
+      },
+      {
+        "path": "assets/game/characters/bo_seat_0.png",
+        "type": "managed",
+        "sha256": "sha256:b93c2fbc718ff0ec2413d76177bb89180d19a735e713199583220a8545c34fa7"
+      },
+      {
+        "path": "assets/game/characters/bo_seat_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "1dcb1d16e2a2769dd8c592ae9be9763aa9245dea"
+      },
+      {
+        "path": "assets/game/characters/bo_seat_1.png",
+        "type": "managed",
+        "sha256": "sha256:201b958b32d0b44d366e1e3b6110e213a585789e0254f407127ed541ce2690fa"
+      },
+      {
+        "path": "assets/game/characters/bo_seat_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "985c284714e837c1b6f9436e4f2cc61a0cf5e8d4"
+      },
+      {
+        "path": "assets/game/characters/lin_0.png",
+        "type": "managed",
+        "sha256": "sha256:2693eb8f31db383bd3865cfbd2b055a8957fee25dab06ec75eaabf951393372b"
+      },
+      {
+        "path": "assets/game/characters/lin_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9c34b218441368a77e67c18731cdedfb43877fb2"
+      },
+      {
+        "path": "assets/game/characters/lin_1.png",
+        "type": "managed",
+        "sha256": "sha256:5b4586463ee05a26d62ed82fe7f24485db5810abecafd3f6faece3c401efeed6"
+      },
+      {
+        "path": "assets/game/characters/lin_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "5542b7f07cb1ec4ca55f1f88d1af8e1685e3567b"
+      },
+      {
+        "path": "assets/game/characters/lin_2.png",
+        "type": "managed",
+        "sha256": "sha256:3ad7de02c583348d7084a6afea0a73b2a37e5cbd2b0a05881275e7f62c4404cd"
+      },
+      {
+        "path": "assets/game/characters/lin_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "3e834232c7c879ce3b2377c46f01278cb8fbcb60"
+      },
+      {
+        "path": "assets/game/characters/lin_3.png",
+        "type": "managed",
+        "sha256": "sha256:d7bbf2bb0328049951628f7a75d75f06a86965980d584dc2e57d1a3d3af00efe"
+      },
+      {
+        "path": "assets/game/characters/lin_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "c4dc3a649bd3d238b5a61779e0dbc7a7e374e1c1"
+      },
+      {
+        "path": "assets/game/characters/lin_back_0.png",
+        "type": "managed",
+        "sha256": "sha256:db3f5424fb2adeb85602d95c5c7ba9dd3564d81020df7cde3d2b484dbd49854f"
+      },
+      {
+        "path": "assets/game/characters/lin_back_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "88770e51009eb2155777d3ee55a49eb69d6deefc"
+      },
+      {
+        "path": "assets/game/characters/lin_back_1.png",
+        "type": "managed",
+        "sha256": "sha256:0646cc4630269bb2a210bb19d89cf1d119c4b7285c45a70a47bcaa164bab37c3"
+      },
+      {
+        "path": "assets/game/characters/lin_back_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "444fa0a7311aaf64cb003ea2649bf137bcf3756c"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_0.png",
+        "type": "managed",
+        "sha256": "sha256:e313a893b7c081cd0815f05e51100a7f726087e03052d79c453a34657c226f21"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "069c8823672c6631199167e90b9098dddf8621ea"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_1.png",
+        "type": "managed",
+        "sha256": "sha256:347ada9a47868086b923e5017aad464d59f92824e2cd15971d018c14fa25f81f"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "df244974119940ac6ac531a72b0cb5a2564bccf6"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_2.png",
+        "type": "managed",
+        "sha256": "sha256:754142b55db8d4a22bd3de8485e36a4e7f6341cb8921e45d787a60e4a781aa76"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "018bff5104accae4ddce37dccfd6625ea8883f00"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_3.png",
+        "type": "managed",
+        "sha256": "sha256:977f78c458a72f2624d776995e1fb21843a543ea362e8a84421e40dfb99fdf78"
+      },
+      {
+        "path": "assets/game/characters/lin_seat_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "f8cc9a1d5c98a86d2177b051f2c44f40ec914e94"
+      },
+      {
+        "path": "assets/game/characters/maya_0.png",
+        "type": "managed",
+        "sha256": "sha256:09c6bf1de83d58f4938c40d077d13739399ad50682fcdf80853f29c77e5f3389"
+      },
+      {
+        "path": "assets/game/characters/maya_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "88a91dcee32028f4a0b6a969367e0f8f3def8c03"
+      },
+      {
+        "path": "assets/game/characters/maya_1.png",
+        "type": "managed",
+        "sha256": "sha256:c3fa75ddcb737d569b433ade78d7a68e918ec7bd3f82063e2657707e8916b601"
+      },
+      {
+        "path": "assets/game/characters/maya_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "978010d7de9648b56c2cd521a4eace3c13593233"
+      },
+      {
+        "path": "assets/game/characters/maya_2.png",
+        "type": "managed",
+        "sha256": "sha256:58ac9a8450305f79d319b1d2e1cbb2817421a9fdfb08c053ca55cba5544c2bfa"
+      },
+      {
+        "path": "assets/game/characters/maya_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "b7d049c7b50796ce19369e90a6767dec3a9c5d53"
+      },
+      {
+        "path": "assets/game/characters/maya_3.png",
+        "type": "managed",
+        "sha256": "sha256:e1bfca3875e12dd106e73c18696e3026e23a53d72f56d01583c8b443ecf399f5"
+      },
+      {
+        "path": "assets/game/characters/maya_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "31d92059a3e33404a5f91b914c84fb9dfc6823a8"
+      },
+      {
+        "path": "assets/game/characters/maya_back_0.png",
+        "type": "managed",
+        "sha256": "sha256:88097f813d2a26dbe57c9cc4a6b3e5d5329f33a7e85a5bd141711860e2c62ef1"
+      },
+      {
+        "path": "assets/game/characters/maya_back_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "611ac9aaa53f80d0bc118779319c70dd971d1c2f"
+      },
+      {
+        "path": "assets/game/characters/maya_back_1.png",
+        "type": "managed",
+        "sha256": "sha256:5eb2793ec4956acf404b8826093b0fa8569052de58dcd47f8ade7b73a44c11b3"
+      },
+      {
+        "path": "assets/game/characters/maya_back_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "268e9364af253b25498b82a93a30a68b12b2c80d"
+      },
+      {
+        "path": "assets/game/characters/maya_seat_0.png",
+        "type": "managed",
+        "sha256": "sha256:32625d41e8ef96ca1d1aeba97adf3db3af6af94dfd30a086ed72d5ba788f9500"
+      },
+      {
+        "path": "assets/game/characters/maya_seat_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "533b0d4ed7431c69b5cfc60e40377fd3b76b364b"
+      },
+      {
+        "path": "assets/game/characters/maya_seat_1.png",
+        "type": "managed",
+        "sha256": "sha256:59b706dffef84e196593032f59654ebed7ea7e1f6b96ff89113556eb639e3699"
+      },
+      {
+        "path": "assets/game/characters/maya_seat_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9755e71b00215ae1df047627cbbce028683fc555"
+      },
+      {
+        "path": "assets/game/characters/mochi_0.png",
+        "type": "managed",
+        "sha256": "sha256:efc85f13a6d2cb2a7414dfa9a5d09de17bceb84a055487868b635b3d26182d16"
+      },
+      {
+        "path": "assets/game/characters/mochi_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "5e42726cbc533806ba3199a0c0fc0d9ff3d03670"
+      },
+      {
+        "path": "assets/game/characters/mochi_1.png",
+        "type": "managed",
+        "sha256": "sha256:d0a790e9bb0a704c9914caa656732cd1adf4a71111733ea2e3fc27b2ed98bd87"
+      },
+      {
+        "path": "assets/game/characters/mochi_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "38e84ea9ea4f0ff2a3c7b88cd8f4d80a870aa755"
+      },
+      {
+        "path": "assets/game/characters/mochi_2.png",
+        "type": "managed",
+        "sha256": "sha256:ef32cb6784c5153b4621eeab18e0355b8c94b7dae9c02b13095211feae6c27e8"
+      },
+      {
+        "path": "assets/game/characters/mochi_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "3885fb7c16f9066bc6fb8717b21a79dcc5b2b78c"
+      },
+      {
+        "path": "assets/game/characters/mochi_3.png",
+        "type": "managed",
+        "sha256": "sha256:82b5621cd569d7184915dd9bc18eb061b91d322f99fdded7ec4d9046d8682902"
+      },
+      {
+        "path": "assets/game/characters/mochi_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "b37c8e4ac140f472e7b6a26908b8c37cdbb0ea9f"
+      },
+      {
+        "path": "assets/game/characters/priya_typing_0.png",
+        "type": "managed",
+        "sha256": "sha256:df492e98dd212576edff53f2b70645b2c28b72431d48d1d468d8dc6290c8f04e"
+      },
+      {
+        "path": "assets/game/characters/priya_typing_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "ed13a0c743d0af08f124eb5e966f97fbb9ccbdd4"
+      },
+      {
+        "path": "assets/game/characters/priya_typing_1.png",
+        "type": "managed",
+        "sha256": "sha256:a813afc406e8452fda491fca09674e8a149f3c5a913829450ff5e261ff16056d"
+      },
+      {
+        "path": "assets/game/characters/priya_typing_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "fd47def07c684797b9c52507fea0e4793d86ceb9"
+      },
+      {
+        "path": "assets/game/characters/sam_0.png",
+        "type": "managed",
+        "sha256": "sha256:31a8c8409a7d0bd511ff3924cc8e217b8e1e5e73bfea2026d077d2a9d8cbc18c"
+      },
+      {
+        "path": "assets/game/characters/sam_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "3e370f5c10f19425c17dfa877bd1a965933ef29b"
+      },
+      {
+        "path": "assets/game/characters/sam_1.png",
+        "type": "managed",
+        "sha256": "sha256:84834e8f6018cf94d68227e9090b651aed4ca0d08c639aed5ec733e470a6bb24"
+      },
+      {
+        "path": "assets/game/characters/sam_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "139e471fadffbb517b1942504cce9c8cd2f0c2da"
+      },
+      {
+        "path": "assets/game/characters/sam_2.png",
+        "type": "managed",
+        "sha256": "sha256:c6af7d97f43f80629be55a9f7a35427dbd41d6184b27664e8d6cb09b06c807a1"
+      },
+      {
+        "path": "assets/game/characters/sam_2.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "908d85712f5ec17b1108e7b418611f63eb37c0a1"
+      },
+      {
+        "path": "assets/game/characters/sam_3.png",
+        "type": "managed",
+        "sha256": "sha256:692ac28b889adaad33bfffbefaff2e64209ead2135fee3c14f2c69b9a16746c4"
+      },
+      {
+        "path": "assets/game/characters/sam_3.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "f7040d5e3a6e094a3890053b846bfd626a042775"
+      },
+      {
+        "path": "assets/game/characters/sam_back_0.png",
+        "type": "managed",
+        "sha256": "sha256:23082dad4f7944641fd0c10440b509271d68b67a2bca3b000d4dd3bcd89f8e07"
+      },
+      {
+        "path": "assets/game/characters/sam_back_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "f3370b70d3677b87968f6405c59403b6ccb323e8"
+      },
+      {
+        "path": "assets/game/characters/sam_back_1.png",
+        "type": "managed",
+        "sha256": "sha256:b0a867a72c1a9687916229a7f6daf86ee09a6ec8b4f6051b4e4448ee10a97c77"
+      },
+      {
+        "path": "assets/game/characters/sam_back_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "69ccfaeaf04c667001bf0445bf1e675c34e8a215"
+      },
+      {
+        "path": "assets/game/characters/sam_seat_0.png",
+        "type": "managed",
+        "sha256": "sha256:c5554a5e3ff30a3a41249b186540ca10145fafbbae1a6ba83754ec94d9f8138b"
+      },
+      {
+        "path": "assets/game/characters/sam_seat_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "6240b9e207c813bc53e1e5a15606b6cf4c699738"
+      },
+      {
+        "path": "assets/game/characters/sam_seat_1.png",
+        "type": "managed",
+        "sha256": "sha256:71b38dac7d93014e4d2bfbea71a67fe42e05949058060dd8ab84b38f72d7c5a3"
+      },
+      {
+        "path": "assets/game/characters/sam_seat_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "ac3293619559311f04d57580a05fa0b80c5a6135"
+      },
+      {
+        "path": "assets/game/characters/sam_typing_0.png",
+        "type": "managed",
+        "sha256": "sha256:3b30e164ded51d33d5776209316763f6f2a91aa93722ee21cf4f0ddd10467b1f"
+      },
+      {
+        "path": "assets/game/characters/sam_typing_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "2c708c0713f9720a7aee41a41a97570c87a3675b"
+      },
+      {
+        "path": "assets/game/characters/sam_typing_1.png",
+        "type": "managed",
+        "sha256": "sha256:206a499aa7543447e5023d214dcef2e1fd4a623a637d5750d1dff070d20843de"
+      },
+      {
+        "path": "assets/game/characters/sam_typing_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9317a760ef19e4d22c84bcb3780bd3cbc9e3a528"
+      },
+      {
+        "path": "assets/game/characters/tom_typing_0.png",
+        "type": "managed",
+        "sha256": "sha256:a03ad63c9ca4ed36f5cb2ec121b5b6b156d54980864bd4f9bd4d797ff89c6441"
+      },
+      {
+        "path": "assets/game/characters/tom_typing_0.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "6cf6db76425c96e754f9b394b624679f52dc6f11"
+      },
+      {
+        "path": "assets/game/characters/tom_typing_1.png",
+        "type": "managed",
+        "sha256": "sha256:cbe16b69312fa3fb900285eaf5b4011f679fb1725745d7ee887e6585dc55de59"
+      },
+      {
+        "path": "assets/game/characters/tom_typing_1.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "026abc875fad6af6cca005fd5143649b211bc709"
+      },
+      {
+        "path": "assets/game/locations/bus.png",
+        "type": "managed",
+        "sha256": "sha256:e8c5109190102a5d680eb51e0e0e0fa945641769762f4efd8e423ba7fc4602ee"
+      },
+      {
+        "path": "assets/game/locations/bus.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "b24bedc5c56dfbb930db9b652894a863224093a0"
+      },
+      {
+        "path": "assets/game/locations/bus_scenery.png",
+        "type": "managed",
+        "sha256": "sha256:2557eeaad465cc78306c0a61f526b7b8d60a62a7a6f21589d8055deaec09c46d"
+      },
+      {
+        "path": "assets/game/locations/bus_scenery.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "30287dae82058beaf65133a0709a0cbd5127430b"
+      },
+      {
+        "path": "assets/game/locations/cafe.png",
+        "type": "managed",
+        "sha256": "sha256:a4d8b65bddb34fd11a51e74db1807ba6cdb84cb666ac97f309b933d8b974b757"
+      },
+      {
+        "path": "assets/game/locations/cafe.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "877b32e7e5b6adb7923d60b2e633d8b2a4f633e0"
+      },
+      {
+        "path": "assets/game/locations/grocery.png",
+        "type": "managed",
+        "sha256": "sha256:44d21e36676e4ff8f0867f7b7dc3f9b02f61385f9f3013323f50d0600cc116af"
+      },
+      {
+        "path": "assets/game/locations/grocery.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "1ff2f4a3340c5d2f0862eefb5bece7f089252c27"
+      },
+      {
+        "path": "assets/game/locations/gym.png",
+        "type": "managed",
+        "sha256": "sha256:362ca84aa317e741c11db8b44d76b5d7563e05263b7eb58450f974e323b3e78b"
+      },
+      {
+        "path": "assets/game/locations/gym.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "dfa9619afd40d6e7dcee060941acba83c6816093"
+      },
+      {
+        "path": "assets/game/locations/home.png",
+        "type": "managed",
+        "sha256": "sha256:88711ddd29becf82179a085dcc8b28925a8080519b5b6f659ca5a285dc20f0ed"
+      },
+      {
+        "path": "assets/game/locations/home.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "dd731da3bf86bdac410a4e876da2a0c8a68e3802"
+      },
+      {
+        "path": "assets/game/locations/office.png",
+        "type": "managed",
+        "sha256": "sha256:c8897688e545c952141f6dd0209b474565ffa4e844c0d7c09a28b02e52a8e559"
+      },
+      {
+        "path": "assets/game/locations/office.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "b8c918d144a83d41069e3de09a98ed21161376d6"
+      },
+      {
+        "path": "assets/game/locations/school.png",
+        "type": "managed",
+        "sha256": "sha256:780bf0198c02bf258ab90cb58083e926fc5216e840aacdd4a6b52600bf1a01d0"
+      },
+      {
+        "path": "assets/game/locations/school.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9c555045775e781a4a4ab38ea81e0bcca03059c9"
+      },
+      {
+        "path": "assets/game/locations/town.png",
+        "type": "managed",
+        "sha256": "sha256:fb48128fa9b36bbd82c2009c1265e6bd594fc0ab4ac1e82e793875a879e2f0cf"
+      },
+      {
+        "path": "assets/game/locations/town.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "e2e785934c1439663fe421d836a9567ad3e4fb46"
+      },
+      {
+        "path": "assets/game/locations/trail.png",
+        "type": "managed",
+        "sha256": "sha256:7459b8205af0c51e1fa56788f3f81133c5c745500931e3a1ded8545c770c945f"
+      },
+      {
+        "path": "assets/game/locations/trail.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "3906e7765d5f74b1861ec5fc7c932997702b8a81"
+      },
+      {
+        "path": "assets/game/props/backpack.png",
+        "type": "managed",
+        "sha256": "sha256:1c54f926bb83d24824cbc3d6d44204e9f4deea29d0125232dd30a7f464c5c654"
+      },
+      {
+        "path": "assets/game/props/backpack.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "98b63f389d6e2a1e8bedf18b7801147e85ba03e3"
+      },
+      {
+        "path": "assets/game/props/bus.png",
+        "type": "managed",
+        "sha256": "sha256:945a908762dbb30f0315606798627b3a2e262aaecf73c68fbe3967938c5df702"
+      },
+      {
+        "path": "assets/game/props/bus.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "90303521e916bcc4e532a040f7bebd89bfe75725"
+      },
+      {
+        "path": "assets/game/props/coffee.png",
+        "type": "managed",
+        "sha256": "sha256:ec31ba456eec634b884187d3f219956f9b36208cfe427a9b7fe4a3af9bd62371"
+      },
+      {
+        "path": "assets/game/props/coffee.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "0787daa23052e8e800aafe78fe90d0d86551902a"
+      },
+      {
+        "path": "assets/game/props/grocery_bag.png",
+        "type": "managed",
+        "sha256": "sha256:7b4333189a621b92c862dc3c0d2af90a9585b2ae0991c7e6927b52a2ce92837b"
+      },
+      {
+        "path": "assets/game/props/grocery_bag.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "8076acac7647b6749cb4a64aa991b30f9d703188"
+      },
+      {
+        "path": "assets/game/props/milk.png",
+        "type": "managed",
+        "sha256": "sha256:0bf6975e370e788d7d385d05be6583700795badca751618373337e30d51ab531"
+      },
+      {
+        "path": "assets/game/props/milk.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "c4bc285206c94940249565cebbdccb94e8ef02aa"
+      },
+      {
+        "path": "assets/share/favicon.png",
+        "type": "managed",
+        "sha256": "sha256:be5d171bc71ebd995e44ad44d1f01dab468c414b547d249ab91c87a0834397e3"
+      },
+      {
+        "path": "assets/share/favicon.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "bbfec6b78508250c4d14e846113fed5b70b61b85"
+      },
+      {
+        "path": "assets/share/og.png",
+        "type": "managed",
+        "sha256": "sha256:f91506068063bab231d8b9ad09b338f7de49e848dea368fa1b72f2cb8548f05a"
+      },
+      {
+        "path": "assets/share/og.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "73c1adc9be0f7e66ed2963bcb80c8e3ca7913491"
+      },
+      {
+        "path": "assets/template/characters/runner.png",
+        "type": "managed",
+        "sha256": "sha256:c88485773d6ff9361e036f37d8ac76fb77b8c3f7c041c3f52c8dd222adc8cc21"
+      },
+      {
+        "path": "assets/template/characters/runner.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "4e94c3d559a1d31037bd287608ab667acb50946c"
+      },
+      {
+        "path": "assets/template/characters/sentinel.png",
+        "type": "managed",
+        "sha256": "sha256:0d9fb751bca5507ba14f7090573e6605a94753390a9e7c53bf2f590f0a24918d"
+      },
+      {
+        "path": "assets/template/characters/sentinel.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9a08ff25a9f1e23c69e0f29072af114af3f3be78"
+      },
+      {
+        "path": "assets/template/environment/backdrop.png",
+        "type": "managed",
+        "sha256": "sha256:ec4ab7867e60fb483dd438459f587b478aac4c1e71ec4fe509ce74a18de34216"
+      },
+      {
+        "path": "assets/template/environment/backdrop.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "9f2efe5e36aed09dcb69b6b56e82f66663560ce4"
+      },
+      {
+        "path": "assets/template/environment/foreground.png",
+        "type": "managed",
+        "sha256": "sha256:4b6916024c69961fbfa7cdc929c68f547fea4561e61ebdb3405b3aba0efbd94d"
+      },
+      {
+        "path": "assets/template/environment/foreground.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "3a302f8ab79e7709bafbc263bdbf91fde6312d34"
+      },
+      {
+        "path": "assets/template/fonts/Figtree-OFL.txt",
+        "type": "file",
+        "mode": "100644",
+        "object": "80b12bb3d0c0942676657ef6d125daf4a1e1346d"
+      },
+      {
+        "path": "assets/template/fonts/Figtree-VF.subset.woff2",
+        "type": "managed",
+        "sha256": "sha256:b3976c5969c8b1afd81dc3e314b61d8ffe3f3f58cf40906443105d330e6e0bdf"
+      },
+      {
+        "path": "assets/template/fonts/Figtree-VF.subset.woff2.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "fcdf1ce38d13e1586e88154b40418e5a1dfbfdd1"
+      },
+      {
+        "path": "assets/template/fonts/NotoSansCJKsc-Generic2D.corpus.txt",
+        "type": "file",
+        "mode": "100644",
+        "object": "7014d88b1eaa7f4f89993bac7537b469ad8837f3"
+      },
+      {
+        "path": "assets/template/fonts/NotoSansSC-OFL.txt",
+        "type": "file",
+        "mode": "100644",
+        "object": "1c9f43281b8f216c5461fe9ac729afbade7724e4"
+      },
+      {
+        "path": "assets/template/fonts/NotoSansSC-VF.subset.woff2",
+        "type": "managed",
+        "sha256": "sha256:38f4c5f927f746b3dfa4c3a5d7edf0b7a3e828e27438418fa54f9e1565289412"
+      },
+      {
+        "path": "assets/template/fonts/NotoSansSC-VF.subset.woff2.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "163df35923e9a2f3b056ccc733ce8eb7d2f3925d"
+      },
+      {
+        "path": "assets/template/fonts/SOURCES.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "c02b0df39526bc17f46dbb5a0d76086239221441"
+      },
+      {
+        "path": "assets/template/fonts/display/Sora-OFL.txt",
+        "type": "file",
+        "mode": "100644",
+        "object": "f1d9d6af7ba46af6c2da765fa123d93239c913f5"
+      },
+      {
+        "path": "assets/template/fonts/display/Sora-VF.subset.woff2",
+        "type": "managed",
+        "sha256": "sha256:438fbf4582548e76b266a738f2c11bcbd5137978f2d2e2f3aaabd49df69186f2"
+      },
+      {
+        "path": "assets/template/fonts/display/Sora-VF.subset.woff2.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "088007e44bf3bf2f418e10f7a49c5205b0f9eeb1"
+      },
+      {
+        "path": "assets/template/fonts/display/generic_eyebrow.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "3f69fc3c0d3d8443a77eebafbadddba876b578eb"
+      },
+      {
+        "path": "assets/template/fonts/display/generic_heading.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "132471a747225dc8167b54c4f1bfbde1b39cb3d4"
+      },
+      {
+        "path": "assets/template/fonts/display/generic_menu.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "06e12922faed8af62f9e176035574bb1239b6735"
+      },
+      {
+        "path": "assets/template/fonts/display/generic_title.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "d0d5a003756a7bc65ea3427b0ecdaa3fe8f6f853"
+      },
+      {
+        "path": "assets/template/fonts/noto_sans_sc_bold.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "db38c06205f00ba3243a9b81e862126737f8488f"
+      },
+      {
+        "path": "assets/template/fonts/noto_sans_sc_medium.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "b65d0536025f84a1d7fe41d3f80b4addb362bad0"
+      },
+      {
+        "path": "assets/template/fonts/noto_sans_sc_regular.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "676729b9ea8a1e86d29e1132bc997560adf1c1c6"
+      },
+      {
+        "path": "assets/template/fonts/runtime-cjk.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "2abefff57b45b0b85445c2f3c4887c036a5fd2e6"
+      },
+      {
+        "path": "assets/template/fonts/ui_bold.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "90ab312d6939988a69481d206c7f70e3464cf838"
+      },
+      {
+        "path": "assets/template/fonts/ui_medium.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "a8fc18f64f3c8f9b55889d7aa30907ea29019d87"
+      },
+      {
+        "path": "assets/template/fonts/ui_regular.tres",
+        "type": "file",
+        "mode": "100644",
+        "object": "d4032bf6f6e61e242110b31caf8e758e4f9b71bf"
+      },
+      {
+        "path": "assets/template/powerups/energy.png",
+        "type": "managed",
+        "sha256": "sha256:ffd7906f240f928e785d7c19a9e7a7b5dfab0d7483be5205dda3e4ba17ebe06a"
+      },
+      {
+        "path": "assets/template/powerups/energy.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "cae88b73206cff5315b8e7a74493bfbf5ed97a13"
+      },
+      {
+        "path": "assets/template/powerups/magnet.png",
+        "type": "managed",
+        "sha256": "sha256:6e7354aa6510a462717218b09b9d784bb161b87878bff62ef4f2a9d03c053de7"
+      },
+      {
+        "path": "assets/template/powerups/magnet.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "c4ebef638a89658d6a4f357661c8e5b5e6b33699"
+      },
+      {
+        "path": "assets/template/powerups/overdrive.png",
+        "type": "managed",
+        "sha256": "sha256:6a48a85886c0551c1af0df576b0225f0ec3ae86b326fd84fc614083fbfe2908b"
+      },
+      {
+        "path": "assets/template/powerups/overdrive.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "22aba1b7606c235565a98e533181b8455a8e6c14"
+      },
+      {
+        "path": "assets/template/powerups/shield.png",
+        "type": "managed",
+        "sha256": "sha256:8cebf0cf730ca35c8c8697192ef78121c926442328a0725e0bd3e31701d64f13"
+      },
+      {
+        "path": "assets/template/powerups/shield.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "35fbc1a94451624732133a4b11279ce3b187165b"
+      },
+      {
+        "path": "assets/template/powerups/slow_field.png",
+        "type": "managed",
+        "sha256": "sha256:96874c000866b2e7503b40da73888afb918ae36e462f51488415157da52a8637"
+      },
+      {
+        "path": "assets/template/powerups/slow_field.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "77c586c082f8688361603c095e0b3db15758b68c"
+      },
+      {
+        "path": "assets/template/provenance/AUDIO.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "d3426b27dde36e92b6667fefb49eb34eed1f39d1"
+      },
+      {
+        "path": "assets/template/provenance/IMAGEGEN.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "6291eaf4d894d5eca8bb130f70c490fef3381d2d"
+      },
+      {
+        "path": "assets/template/ui/loading-background.png",
+        "type": "managed",
+        "sha256": "sha256:16dde3061f4e60802f8f0d1a6b875e72b6add05192237b03fef1fd313968a13a"
+      },
+      {
+        "path": "assets/template/ui/loading-background.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "086bdac079394a25e613819ea0b98b25eb5c86aa"
+      },
+      {
+        "path": "assets/template/ui/pause_glass.png",
+        "type": "managed",
+        "sha256": "sha256:c88a4725838df85e72c7270865848f275b62c525c5679a2a8b7ecefb1af82d4b"
+      },
+      {
+        "path": "assets/template/ui/pause_glass.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "e88931788d118e015768f93a3cedf1f5af34c662"
+      },
+      {
+        "path": "assets/template/ui/title_glass.png",
+        "type": "managed",
+        "sha256": "sha256:8860db07768f093d4effea10b51431f76a1552d4bc7fd4e57757f189c51f0429"
+      },
+      {
+        "path": "assets/template/ui/title_glass.png.import",
+        "type": "file",
+        "mode": "100644",
+        "object": "674fd8f2d827f90b76f74f7b881e31dbf12a36ad"
+      },
+      {
+        "path": "autoload/audio_director.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "22b8a7675e98c351636b43c8b240e4fab97ed0c0"
+      },
+      {
+        "path": "autoload/audio_director.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "daccd7d2a5cc119de47801236a27dc762ebde740"
+      },
+      {
+        "path": "autoload/i18n.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "3d681a34e4b3771b2d3a6e01cfb7ef8d72c1e101"
+      },
+      {
+        "path": "autoload/i18n.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "1a984257c54215a45189d20c6bae22fdd6525953"
+      },
+      {
+        "path": "autoload/manus_font_theme.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "8bfdcd66babd1257b0aa97f689ec0ff81fc15fb2"
+      },
+      {
+        "path": "autoload/manus_font_theme.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "e3c8150e6a87849586d35c96940b56eec7af7027"
+      },
+      {
+        "path": "autoload/save_store.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "1f85e1e561c6f78eb884c8906b315527bd7895b3"
+      },
+      {
+        "path": "autoload/save_store.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "39f469779e8ce0f89f72b7cfd62922d4fd459437"
+      },
+      {
+        "path": "autoload/tuning_store.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "fd84c7cf584345aed04ee8f98148962cc9640cdb"
+      },
+      {
+        "path": "autoload/tuning_store.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "4c8a1ce57d226726c7e179ceca63aa66b18e0aa3"
+      },
+      {
+        "path": "backend/.gdignore",
+        "type": "file",
+        "mode": "100644",
+        "object": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+      },
+      {
+        "path": "backend/agentd/Cargo.lock",
+        "type": "file",
+        "mode": "100644",
+        "object": "ebae486a94e0ce0eaed949584cad9a41ea2496bb"
+      },
+      {
+        "path": "backend/agentd/Cargo.toml",
+        "type": "file",
+        "mode": "100644",
+        "object": "a25a06aa078012fbf602042ec1137a9026d5f5f3"
+      },
+      {
+        "path": "backend/agentd/examples/probe.rs",
+        "type": "file",
+        "mode": "100644",
+        "object": "a783f5be209838acbb6999d1a0ff6df99cf4abb0"
+      },
+      {
+        "path": "backend/agentd/src/checkpoint.rs",
+        "type": "file",
+        "mode": "100644",
+        "object": "1ff5ca90185f877bbee7befabd7a0a2c90f51acd"
+      },
+      {
+        "path": "backend/agentd/src/llm.rs",
+        "type": "file",
+        "mode": "100644",
+        "object": "5ac947c2789d0c2914d80714433adda7f85b4217"
+      },
+      {
+        "path": "backend/agentd/src/main.rs",
+        "type": "file",
+        "mode": "100644",
+        "object": "f3f85f6d030f2e54a004787f60ba7fcfdde0d48e"
+      },
+      {
+        "path": "backend/agentd/src/sim.rs",
+        "type": "file",
+        "mode": "100644",
+        "object": "6f2e1c5c15dcb1938e3bc162731ecc89bf70fd14"
+      },
+      {
+        "path": "backend/agentd/src/store.rs",
+        "type": "file",
+        "mode": "100644",
+        "object": "c5cfc46e4edae632e3577b8a9dff354837eec5c6"
+      },
+      {
+        "path": "build/.gdignore",
+        "type": "file",
+        "mode": "100644",
+        "object": "8b137891791fe96927ad78e64b0aad7bded08bdc"
+      },
+      {
+        "path": "config/lessville.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "54642ea0b4fdfdd9e47685eb21814ff458979b30"
+      },
+      {
+        "path": "config/tuning.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "4e0a7e059ce703cb366df768031fe75db737d0a4"
+      },
+      {
+        "path": "deploy/.gdignore",
+        "type": "file",
+        "mode": "100644",
+        "object": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+      },
+      {
+        "path": "deploy/cloudflare/.gitignore",
+        "type": "file",
+        "mode": "100644",
+        "object": "3d12e22234dcdf185e943599105e138369c6b6ee"
+      },
+      {
+        "path": "deploy/cloudflare/container/Dockerfile",
+        "type": "file",
+        "mode": "100644",
+        "object": "db060ff598c9d0c6d6f14dc15c806d30576835f4"
+      },
+      {
+        "path": "deploy/cloudflare/container/data/.keep",
+        "type": "file",
+        "mode": "100644",
+        "object": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+      },
+      {
+        "path": "deploy/cloudflare/package-lock.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "2d3fa8921cac8991f6fa0f8a747f01aad0df590c"
+      },
+      {
+        "path": "deploy/cloudflare/package.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "cfb7f02b10a5e19c13f57c4060b3ae6d00362a81"
+      },
+      {
+        "path": "deploy/cloudflare/src/index.ts",
+        "type": "file",
+        "mode": "100644",
+        "object": "6b3e606cbb153a4a34429c11cafeca095664343d"
+      },
+      {
+        "path": "deploy/cloudflare/tsconfig.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "92a7fe9bc6859ef638dfabac8be9424c16e0f76d"
+      },
+      {
+        "path": "deploy/cloudflare/wrangler.jsonc",
+        "type": "file",
+        "mode": "100644",
+        "object": "c1f2ab67539c4034b4756f2f88304fa0c508c37d"
+      },
+      {
+        "path": "deploy/mock_gateway.py",
+        "type": "file",
+        "mode": "100644",
+        "object": "7371d6f75308795a4469f2429919e1f833dd8c24"
+      },
+      {
+        "path": "docs/LESSVILLE-DELIVERY.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "93935bc42acb8cc8b36ae86672d15769b1361b50"
+      },
+      {
+        "path": "docs/LESSVILLE-FLOWS-AND-VIEWS.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "cfab2b08f8599be00f05adc5f6c4eb3ec13f06cd"
+      },
+      {
+        "path": "docs/game-multiplayer.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "cd452860131d198bfd3898420e9f058d2f0f8a18"
+      },
+      {
+        "path": "docs/lessville-implementation-notes.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "4bf6fcaca6bd756ad98c01def441277a6d9282d7"
+      },
+      {
+        "path": "docs/loading-art-provenance.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "fbefaf99eff2077bbc3e26f8840feda1f7d10349"
+      },
+      {
+        "path": "docs/minimalist-redesign.md",
+        "type": "file",
+        "mode": "100644",
+        "object": "d97d909613ad4b76abc31465ef26bccd00ef4389"
+      },
+      {
+        "path": "export_presets.cfg",
+        "type": "file",
+        "mode": "100644",
+        "object": "9ee83d3950ad7b44534a7d3d12eaed8307ecd6e9"
+      },
+      {
+        "path": "game-verification.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "e5d0f776e3dd7ea159e7e505a05dc1faed0c030c"
+      },
+      {
+        "path": "localization/en.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "780af8c1d69c975e3862fd1068eb6adc81014381"
+      },
+      {
+        "path": "localization/zh-CN.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "e58907b75d6ec96fef6ff2bd46cc4b1576d65e0c"
+      },
+      {
+        "path": "package.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "7b7e6110b91e0a4b9b26a25c677dba482572bd5b"
+      },
+      {
+        "path": "project.godot",
+        "type": "file",
+        "mode": "100644",
+        "object": "0c4a2c9b49dbe8119489a61a0e584185dfa14724"
+      },
+      {
+        "path": "scenes/main.tscn",
+        "type": "file",
+        "mode": "100644",
+        "object": "b38d830360e230443976bda00eada736b88769c2"
+      },
+      {
+        "path": "scripts/lessville/api_client.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "e05a40046aa7d67f2bbc2ab1497905ae8938de7f"
+      },
+      {
+        "path": "scripts/lessville/api_client.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "2d90ab0f7b5f9b3ccd2d03fd6e9ee3af9c1293a9"
+      },
+      {
+        "path": "scripts/lessville/interior_view.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "4885947e3672c267dfb18faf1f86cb5f9f79bf39"
+      },
+      {
+        "path": "scripts/lessville/interior_view.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "f658a32001f541ec3231f1d715e4b4402f094294"
+      },
+      {
+        "path": "scripts/lessville/town_view.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "08ea4a1bb7be8b73ac083c9127819a9ec8111049"
+      },
+      {
+        "path": "scripts/lessville/town_view.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "6d9921ba2d2a09b9e65a4a28fb3a68773f64b70b"
+      },
+      {
+        "path": "scripts/lessville/ui_kit.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "c5633f1dbd049d2236cdc07795e4dc3a59c19894"
+      },
+      {
+        "path": "scripts/lessville/ui_kit.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "e12b746a0c1852d7471bdbb64b313ae01539bf8a"
+      },
+      {
+        "path": "scripts/main.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "cca09e2dcf5e5d9d2d65d5bd8d2262b1223e8b5c"
+      },
+      {
+        "path": "scripts/main.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "61efe980059fde8c40bbb653bfd26d98ee4ee59b"
+      },
+      {
+        "path": "scripts/manus/browser_bgm_backend.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "5b11ca0a310976b075d441b47bb9f5bbf970a6af"
+      },
+      {
+        "path": "scripts/manus/browser_bgm_backend.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "f4bb7699454f97f967e3599d7fbe9056abf5ef58"
+      },
+      {
+        "path": "scripts/manus/browser_bgm_player.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "4d23223998288ffdc9391dde1206b13dfe89b765"
+      },
+      {
+        "path": "scripts/manus/browser_bgm_player.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "7024a88819a348d102f98d3063e33f5d75eb825e"
+      },
+      {
+        "path": "scripts/manus/game_fonts.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "cff16db79268ab9ca9abe67686317cebfc607a09"
+      },
+      {
+        "path": "scripts/manus/game_fonts.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "6074375d8d041b90798d389691f7a80a389c025f"
+      },
+      {
+        "path": "scripts/manus/open_source_licenses.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "f96b57b13634687de25c403cb5e9cf7fc6c7abc4"
+      },
+      {
+        "path": "scripts/manus/open_source_licenses.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "ef59d34eca88b308b481ca8332dda80c2929e4cf"
+      },
+      {
+        "path": "scripts/manus/preview/tuning_adapter.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "f30406ac3363211a3d2eb20dc7fb07bcff3539a3"
+      },
+      {
+        "path": "scripts/manus/preview/tuning_adapter.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "d5ec6dcb94640811bd659d3f33229b52cad050a1"
+      },
+      {
+        "path": "scripts/manus/preview/tuning_transport.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "845eedb5cfe41711f0f4b14f093159b45c825ecc"
+      },
+      {
+        "path": "scripts/manus/preview/tuning_transport.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "0311e9b44d931f8e683c65150b165ef088571bb5"
+      },
+      {
+        "path": "scripts/manus/procedural_sfx.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "5bac89f3f21e5b2fe574b0896ad0f90f1792247a"
+      },
+      {
+        "path": "scripts/manus/procedural_sfx.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "d816142c22b1426776248cbf5e430d19acd4c195"
+      },
+      {
+        "path": "scripts/manus/runtime-command.cjs",
+        "type": "file",
+        "mode": "100644",
+        "object": "39fd46daecc470eaf3731632a1969e0f382144ad"
+      },
+      {
+        "path": "template-provenance.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "2d400af975b9ac2ecb8f2f9fd99fd860926cd545"
+      },
+      {
+        "path": "template.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "4fad95346f5c75e70357defb5a1522a8e41f5806"
+      },
+      {
+        "path": "test/test_suite.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "baed91ecd90a1aae66748ea6b6f0feb255bc0cf2"
+      },
+      {
+        "path": "test/test_suite.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "4a6c82a3246f38fa6cc8b6d0af94710baa8dec1b"
+      },
+      {
+        "path": "test/test_suite.tscn",
+        "type": "file",
+        "mode": "100644",
+        "object": "69af80d2709e6628bd401ad377be5a4f54b067b5"
+      },
+      {
+        "path": "test/tuning_bridge_contract.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "99eb8514be3fbc88129c701a6ba0e32d76c85d73"
+      },
+      {
+        "path": "test/tuning_bridge_contract.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "02afe3a5fec9c04579377e66f900f5fff1da32e6"
+      },
+      {
+        "path": "tools/build_cjk_font.py",
+        "type": "file",
+        "mode": "100644",
+        "object": "dd2a5a944c7de770b7efde8bc2e0010068dc9eda"
+      },
+      {
+        "path": "tools/build_cjk_font_subset.py",
+        "type": "file",
+        "mode": "100755",
+        "object": "1a224c7194816d30087ffe5af030cef96f2e61f7"
+      },
+      {
+        "path": "tools/build_loader.py",
+        "type": "file",
+        "mode": "100644",
+        "object": "7b6b26871e34d780c856cc4d7099460bc99feace"
+      },
+      {
+        "path": "tools/capture_native.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "b50c5c1af077191c5390b855155345ef3182a8a6"
+      },
+      {
+        "path": "tools/capture_native.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "68d74a30443d1ea9763ac0f3eab4c9b41cd0fc24"
+      },
+      {
+        "path": "tools/game-runtime-font-codepoints.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "d58015f2c8148087b62a53d7893da2591ffa5cac"
+      },
+      {
+        "path": "tools/game-runtime-font.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "b592ef10ae9fc7cfc2e5a8b3836dbb1f580515ce"
+      },
+      {
+        "path": "tools/game-runtime-font.requirements.txt",
+        "type": "file",
+        "mode": "100644",
+        "object": "0810aab0e2ee9e8c03cc20d7e738a2b180ffa1ca"
+      },
+      {
+        "path": "tools/install_cjk_font.py",
+        "type": "file",
+        "mode": "100644",
+        "object": "28de478c5dd3ba4e09d7f3241957772cf4c3f1a3"
+      },
+      {
+        "path": "tools/process_art.py",
+        "type": "file",
+        "mode": "100644",
+        "object": "0a6e98e4115470854b4adcafb7d80e2198f21b65"
+      },
+      {
+        "path": "tools/verify.sh",
+        "type": "file",
+        "mode": "100755",
+        "object": "06ee2f37c0294fb9e8ff6457c88ac0200124188b"
+      },
+      {
+        "path": "tools/verify_clean_scaffold.sh",
+        "type": "file",
+        "mode": "100755",
+        "object": "3b029a6240080d83229cbded84bab38f280b465e"
+      },
+      {
+        "path": "tools/verify_exported_pack.gd",
+        "type": "file",
+        "mode": "100644",
+        "object": "96595fb81f0303783ab993d969b5dcc8921b48c3"
+      },
+      {
+        "path": "tools/verify_exported_pack.gd.uid",
+        "type": "file",
+        "mode": "100644",
+        "object": "da1eb24aff4da704f73c864031593b0d247e6f96"
+      },
+      {
+        "path": "web/loader-cjk.json",
+        "type": "file",
+        "mode": "100644",
+        "object": "8c35c5633c7b6170774f7a8af6b36ebfe63763dd"
+      },
+      {
+        "path": "web/loading.html",
+        "type": "file",
+        "mode": "100644",
+        "object": "c97439ab4663b82276e4634678af69b8e011282e"
+      }
+    ]
+  },
+  "build": {
+    "snapshotId": "sha256:35cf424d86bb7b909ad1af0b1e61ea5348a2fd6f8962367e75389beafda32bf7",
+    "toolchain": {
+      "engineVersion": "4.7.2.stable.official.ed1daf0bf",
+      "engineDigest": "sha256:8d106cbe6144c2dc7e881d61d2429c1a8a76e6b22ef48bd5e48dcf934953f71e",
+      "templates": {
+        "debug": "sha256:08962aefef811b603541d7951ac67ef00413aad2d978855183c28adee98f626a",
+        "release": "sha256:d3ee2f08cef0cf3cf6678a6355a92a8db48ccdd35cbd2e8bfd5f0e8a0b4032a0"
+      },
+      "runtimeDigest": "sha256:e5d15ba6063e06f6705e6bd67fefec8cb96da014f74296bb8a991ac39ce74a64"
+    },
+    "profile": "release",
+    "export": {
+      "profile": "release",
+      "snapshotId": "sha256:35cf424d86bb7b909ad1af0b1e61ea5348a2fd6f8962367e75389beafda32bf7",
+      "files": {
+        "THIRD_PARTY_NOTICES.txt": "sha256:c729a77bf07eb9745b2d89c3ce4ead3357438366f41743d2755ae35f98509cf9",
+        "index.apple-touch-icon.png": "sha256:0700f96b225536deef043e436cc9aa36bfb4fe79fe3e8048df42250040b5223e",
+        "index.audio.position.worklet.js": "sha256:be33985bc7160d6bf9646f259cd86b259cd67b02ccb297ee5c44f8ac84327bc8",
+        "index.audio.worklet.js": "sha256:5b476a9c9ce642c0ee4256436d1bc31d9c38f868aca0f9a8e2a57c18d2dec2a3",
+        "index.html": "sha256:0d731a4fb78cb6c7d406792f5839037c227c60532e8a779eb647bc3a936a5ec2",
+        "index.icon.png": "sha256:c7aba9ada73b42c3720dc0ef35769be4e4a0319c9a9eb35ac8702d667f05418f",
+        "index.js": "sha256:cb28c2d8ffd8981888823f1b6d98cdec4e3e11adf209ad556c22878e6d51c63a",
+        "index.pck": "sha256:0732e75618a8f75621439dc017e6424f4489bdf86502c0c51c94c720bc638c60",
+        "index.png": "sha256:5743a648b82437e0e60db5e4aa08103cea96b01e110961082223c0e7fa819ebf",
+        "index.wasm": "sha256:fc74679e3b97f76878947fcd4fbe1268cbfa6188182a2e33bbc3f5dc9bfa57d0",
+        "open-source-licenses.html": "sha256:9215f5fdd50039a9b6f3d8f0271cbc21bbdf64b917fb118dd29c8a16b9974e00"
+      },
+      "digest": "sha256:8acaf168e4a69d547038b8a9223ab1c0cd96d0430695bd45df4e36133957568a"
+    }
+  },
+  "artifacts": {
+    "wasm": {
+      "path": "/manus-storage/game/sha256/fc74679e3b97f76878947fcd4fbe1268cbfa6188182a2e33bbc3f5dc9bfa57d0.wasm",
+      "sha256": "sha256:fc74679e3b97f76878947fcd4fbe1268cbfa6188182a2e33bbc3f5dc9bfa57d0"
+    },
+    "pck": {
+      "path": "/manus-storage/game/sha256/0732e75618a8f75621439dc017e6424f4489bdf86502c0c51c94c720bc638c60.pck",
+      "sha256": "sha256:0732e75618a8f75621439dc017e6424f4489bdf86502c0c51c94c720bc638c60"
+    }
+  },
+  "files": {
+    "THIRD_PARTY_NOTICES.txt": "sha256:c729a77bf07eb9745b2d89c3ce4ead3357438366f41743d2755ae35f98509cf9",
+    "game-sharing.json": "sha256:6478bf012a2f50f5372b8140fb6d5ede1fb8661151ec1819ac331a3ac8bc83ef",
+    "index.apple-touch-icon.png": "sha256:0700f96b225536deef043e436cc9aa36bfb4fe79fe3e8048df42250040b5223e",
+    "index.audio.position.worklet.js": "sha256:be33985bc7160d6bf9646f259cd86b259cd67b02ccb297ee5c44f8ac84327bc8",
+    "index.audio.worklet.js": "sha256:5b476a9c9ce642c0ee4256436d1bc31d9c38f868aca0f9a8e2a57c18d2dec2a3",
+    "index.html": "sha256:64fce10674fe158d7f66c4194b0c7387ee919956a0fd69d5244e98b23c4a6a84",
+    "index.icon.png": "sha256:c7aba9ada73b42c3720dc0ef35769be4e4a0319c9a9eb35ac8702d667f05418f",
+    "index.js": "sha256:cb28c2d8ffd8981888823f1b6d98cdec4e3e11adf209ad556c22878e6d51c63a",
+    "index.png": "sha256:5743a648b82437e0e60db5e4aa08103cea96b01e110961082223c0e7fa819ebf",
+    "open-source-licenses.html": "sha256:9215f5fdd50039a9b6f3d8f0271cbc21bbdf64b917fb118dd29c8a16b9974e00",
+    "share/be5d171bc71ebd995e44ad44d1f01dab468c414b547d249ab91c87a0834397e3.png": "sha256:be5d171bc71ebd995e44ad44d1f01dab468c414b547d249ab91c87a0834397e3",
+    "share/f91506068063bab231d8b9ad09b338f7de49e848dea368fa1b72f2cb8548f05a.png": "sha256:f91506068063bab231d8b9ad09b338f7de49e848dea368fa1b72f2cb8548f05a"
+  }
+}

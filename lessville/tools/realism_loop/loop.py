@@ -44,8 +44,25 @@ def now() -> str:
     return dt.datetime.now(SGT).strftime("%Y-%m-%d %H:%M:%S SGT")
 
 
-def load_cfg(path) -> dict:
-    cfg = yaml.safe_load(pathlib.Path(path).read_text())
+def load_cfg(path, base: pathlib.Path | None = None) -> dict:
+    path = pathlib.Path(path).resolve()
+    cfg = yaml.safe_load(path.read_text())
+    for key in ("repo", "worktree", "runs_dir", "spec"):
+        override = os.environ.get(f"LESSVILLE_LOOP_{key.upper()}")
+        if not override and key not in cfg:
+            continue
+        source = pathlib.Path(override).expanduser() if override else (base or path.parent) / cfg[key]
+        cfg[key] = str(source.resolve())
+    godot = os.environ.get("GODOT") or cfg.get("godot", "godot")
+    cfg["godot"] = str(pathlib.Path(godot).resolve()) if "/" in godot else godot
+    cfg["author"] = os.environ.get("LESSVILLE_LOOP_AUTHOR") or cfg.get("author")
+    lim = cfg.setdefault("limits", {})
+    if primary := os.environ.get("LESSVILLE_LOOP_PRIMARY_SSH"):
+        lim["primary_memory_ssh"] = primary
+    if secondary := os.environ.get("LESSVILLE_LOOP_SECONDARY_SSH"):
+        lim.setdefault("host_ssh", {})["secondary"] = secondary
+    for ep in cfg.get("endpoints", []):
+        ep["url"] = os.environ.get(ep.get("url_env", "")) or ep["url"]
     cfg["_path"] = str(path)
     return cfg
 
@@ -68,28 +85,44 @@ def sh(cmd, cwd=None, env=None, timeout=1800, log=None) -> tuple[int, str]:
 
 # ======================================================================= limits
 class Limits:
-    """Machine Steward's BL-0167 slot terms, enforced in code (config: limits)."""
+    """Concurrency, queued-request and optional remote host limits."""
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
         lim = cfg["limits"]
         self.sems = {e["name"]: threading.Semaphore(int(e.get("max_concurrent", 2))) for e in cfg["endpoints"]}
-        self.mem_pause = float(lim.get("megatron_mem_pause_pct", 85))
-        self.mem_stop = float(lim.get("megatron_mem_stop_pct", 95))
+        self.mem_pause = float(lim.get("mem_pause_pct", 85))
+        self.mem_stop = float(lim.get("mem_stop_pct", 95))
         self._mem = (0.0, 0.0)
+        self._host: dict = {}
         self.waits = 0
 
-    def megatron_mem_pct(self) -> float:
+    def primary_mem_pct(self, host: str) -> float:
         t, v = self._mem
         if time.time() - t < 30:
             return v
-        code, out = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", self.cfg["limits"].get("megatron_ssh", "megatron"),
+        code, out = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host,
                         "free -b | awk '/Mem:/{print $3/$2*100}'"], timeout=20)
         try:
             v = float(out.strip().splitlines()[-1])
         except Exception:
             v = -1.0
         self._mem = (time.time(), v)
+        return v
+
+    def host_load_pct(self, box: str) -> float:
+        """Maximum of remote memory usage and one-minute load per CPU, in percent."""
+        t, v = self._host.get(box, (0.0, 0.0))
+        if time.time() - t < 30:
+            return v
+        host = (self.cfg["limits"].get("host_ssh") or {}).get(box, box)
+        code, out = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", host,
+                        "free -b | awk '/Mem:/{print $3/$2*100}'; awk -v n=$(nproc) '{print $1/n*100}' /proc/loadavg"], timeout=20)
+        try:
+            v = max(float(x) for x in out.strip().splitlines()[-2:])
+        except Exception:
+            v = -1.0
+        self._host[box] = (time.time(), v)
         return v
 
     @staticmethod
@@ -103,21 +136,25 @@ class Limits:
             return -1.0
 
     def gate(self, ep: dict, log) -> None:
-        """Back off while the server has waiting requests or megatron memory > pause."""
+        """Back off while the server has queued requests or exceeds host limits."""
         for attempt in range(int(self.cfg["limits"].get("backoff_tries", 40))):
-            w = self.waiting(ep["url"]) if ep.get("box") == "megatron" or ep.get("check_waiting", True) else 0.0
-            m = self.megatron_mem_pct() if ep.get("box") == "megatron" else 0.0
-            if m >= self.mem_stop:
-                raise RuntimeError(f"megatron memory {m:.0f}% >= {self.mem_stop}% stop line")
-            if w <= 0 and m < self.mem_pause:
+            box = ep.get("box", "")
+            lim = self.cfg["limits"]
+            primary = lim.get("primary_memory_ssh") if box == "primary" else None
+            w = self.waiting(ep["url"]) if box == "primary" or ep.get("check_waiting", True) else 0.0
+            m = self.primary_mem_pct(primary) if primary else 0.0
+            h = self.host_load_pct(box) if box in (lim.get("host_ssh") or {}) else 0.0
+            if m >= self.mem_stop or h >= self.mem_stop:
+                raise RuntimeError(f"{box} load/memory {max(m, h):.0f}% >= {self.mem_stop}% stop line")
+            if w <= 0 and m < self.mem_pause and h < self.mem_pause:
                 return
             self.waits += 1
-            log(f"limits: back off ({ep['name']} waiting={w} megatron_mem={m:.0f}%), try {attempt + 1}")
+            log(f"limits: back off ({ep['name']} waiting={w} memory={m:.0f}% load={h:.0f}%), try {attempt + 1}")
             time.sleep(int(self.cfg["limits"].get("backoff_s", 30)))
         raise RuntimeError(f"limits: {ep['name']} still busy after back-off")
 
     @staticmethod
-    def bumble_blackout() -> bool:
+    def secondary_blackout() -> bool:
         t = dt.datetime.now(SGT).time()
         return dt.time(1, 45) <= t < dt.time(3, 0)
 
@@ -142,16 +179,86 @@ def post_stream(url: str, body: dict, timeout: int):
             yield json.loads(data)
 
 
-def _streamed(ep: dict, body: dict, timeout: int) -> dict:
-    """Stream one completion with the repetition guard (run 20261116-2022: 782 s spent on ' -> void:' x2640)."""
+def _reasoning_tokens_from_usage(usage: dict | None) -> int | None:
+    """Server-reported reasoning token count, or None if this chunk has no usage field for it."""
+    if not usage:
+        return None
+    details = usage.get("completion_tokens_details") or {}
+    for src in (details.get("reasoning_tokens"), usage.get("reasoning_tokens")):
+        if src is not None:
+            return int(src)
+    return None
+
+
+def tokenizer_path(cfg: dict | None = None) -> pathlib.Path:
+    rel = ((cfg or {}).get("llm") or {}).get("tokenizer") or "fixtures/qwen38-tokenizer.json"
+    p = pathlib.Path(rel)
+    return p if p.is_absolute() else (HERE / p)
+
+
+def preflight_tokenizer(cfg: dict | None = None) -> pathlib.Path:
+    """Fail fast if the thinking-cap tokenizer file is missing (run 20261121-1200)."""
+    path = tokenizer_path(cfg)
+    if not path.is_file():
+        raise FileNotFoundError(
+            "preflight: thinking-cap tokenizer missing at "
+            f"{path} (usage may be absent; never count stream deltas)"
+        )
+    return path
+
+
+_TOKENIZER = None
+_TOKENIZER_FILE = None
+
+
+def load_reasoning_tokenizer(path: pathlib.Path | None = None):
+    """The model tokenizer (Qwen3.8), used only when a stream chunk has no usage count (G20 / L-0052)."""
+    global _TOKENIZER, _TOKENIZER_FILE
+    path = pathlib.Path(path) if path is not None else tokenizer_path()
+    if _TOKENIZER is not None and _TOKENIZER_FILE == path:
+        return _TOKENIZER
+    if not path.is_file():
+        raise RuntimeError(f"thinking cap needs the model tokenizer at {path.name} (usage absent; never count stream deltas)")
+    from tokenizers import Tokenizer
+    _TOKENIZER = Tokenizer.from_file(str(path))
+    _TOKENIZER_FILE = path
+    return _TOKENIZER
+
+
+def count_reasoning_tokens(text: str, tokenizer=None, path: pathlib.Path | None = None) -> int:
+    if not text:
+        return 0
+    tok = tokenizer or load_reasoning_tokenizer(path)
+    return len(tok.encode(text).ids)
+
+
+def _streamed(ep: dict, body: dict, timeout: int, think_budget: int | None = None,
+              wall_s: float | None = None, token_counter=None, clock=None,
+              tokenizer_path_override: pathlib.Path | None = None) -> dict:
+    """Stream one completion with the repetition guard (run 20261116-2022: 782 s spent on ' -> void:' x2640).
+    think_budget: abort with finish 'thinking_budget' once reasoning tokens exceed this before any
+    answer text. Tokens come from the server usage field when a chunk includes it, otherwise from
+    the model tokenizer. Never from stream-delta counts (L-0052 / G20; run 20261120-0811).
+    wall_s: abort with finish 'thinking_wall' if this stream runs longer than wall_s seconds."""
     det, rdet = core.RepeatDetector(), core.RepeatDetector()
     text, reasoning, finish, usage, n, abort = [], [], None, {}, 0, ""
+    rcount, think_tokens, source, over, wall = 0, 0, None, False, False
+    now = clock or time.monotonic
+    t0 = now()
+    tok_fn = token_counter
+    tok_path = tokenizer_path_override
     gen = post_stream(ep["url"], dict(body, stream=True, stream_options={"include_usage": True}), timeout)
     try:
         for ch in gen:
             n += 1
+            if wall_s and wall_s > 0 and (now() - t0) > wall_s:
+                wall = True
+                break
             if ch.get("usage"):
                 usage = ch["usage"]
+                rt = _reasoning_tokens_from_usage(usage)
+                if rt is not None:
+                    think_tokens, source = rt, "usage"
             for c in ch.get("choices") or []:
                 d = c.get("delta") or {}
                 if d.get("content"):
@@ -160,27 +267,45 @@ def _streamed(ep: dict, body: dict, timeout: int) -> dict:
                 rc = d.get("reasoning") or d.get("reasoning_content")
                 if rc:
                     reasoning.append(rc)
+                    rcount += 1
                     abort = abort or rdet.feed(rc)
+                    if think_budget and not text and source != "usage":
+                        if tok_fn is None:
+                            path = tok_path or tokenizer_path()
+                            tok_fn = lambda s, _p=path: count_reasoning_tokens(s, path=_p)
+                        think_tokens, source = tok_fn("".join(reasoning)), "tokenizer"
                 finish = c.get("finish_reason") or finish
-            if abort:
+            if think_budget and not text and think_tokens > think_budget:
+                over = True
+            if abort or over or wall:
                 break
     finally:
         gen.close()
+    extra = {"thinking_tokens": think_tokens, "thinking_token_source": source,
+             "thinking_deltas": rcount, "chunks": n}
     if abort:
         finish = "degenerate_repetition"
-        usage = dict(usage, abort=abort, chunks=n)
+        usage = dict(usage, abort=abort, **extra)
+    elif over:
+        finish = "thinking_budget"
+        usage = dict(usage, **extra)
+    elif wall:
+        finish = "thinking_wall"
+        usage = dict(usage, thinking_wall_s=wall_s, **extra)
     return {"text": "".join(text), "reasoning": "".join(reasoning), "finish": finish, "usage": usage,
-            "raw": {"streamed": True, "chunks": n, "abort": abort, "finish_reason": finish}}
+            "raw": {"streamed": True, "chunks": n, "abort": abort, "reasoning_deltas": rcount,
+                    "thinking_tokens": think_tokens, "thinking_token_source": source, "finish_reason": finish}}
 
 
-def llm(cfg, limits: Limits, messages, log, max_tokens=None, thinking=None, response_format=None, stream=False) -> dict:
+def llm(cfg, limits: Limits, messages, log, max_tokens=None, thinking=None, response_format=None, stream=False,
+        think_budget=None, wall_s=None, token_counter=None, clock=None) -> dict:
     """Returns text (content only), the reasoning text, finish_reason, usage and the full raw response,
     so callers can save everything and tell truncation apart from bad output."""
     lc = cfg["llm"]
     eps = [e for e in cfg["endpoints"] if e["role"] == "text"]
     last = None
     for ep in eps:
-        if ep.get("fallback_only") and Limits.bumble_blackout():
+        if (ep.get("fallback_only") or ep.get("box") == "secondary") and Limits.secondary_blackout():
             continue
         body = {"model": ep["model"], "messages": messages, "temperature": lc.get("temperature", 0.2),
                 "max_tokens": int(max_tokens or lc["max_tokens"]),
@@ -190,9 +315,31 @@ def llm(cfg, limits: Limits, messages, log, max_tokens=None, thinking=None, resp
         try:
             limits.gate(ep, log)
             if stream:
+                tb = int(think_budget) if think_budget and body["chat_template_kwargs"]["enable_thinking"] else None
+                wall = float(wall_s) if wall_s else None
                 with limits.sems[ep["name"]]:
                     t = time.time()
-                    s = _streamed(ep, body, int(lc.get("timeout_s", 2400)))
+                    s = _streamed(ep, body, int(lc.get("timeout_s", 2400)), think_budget=tb,
+                                  wall_s=wall, token_counter=token_counter, clock=clock,
+                                  tokenizer_path_override=tokenizer_path(cfg))
+                if s["finish"] in ("thinking_budget", "thinking_wall"):
+                    # Close the capped thinking and let the model answer: continue the assistant turn after </think>.
+                    why = "wall clock" if s["finish"] == "thinking_wall" else f"{s['usage'].get('thinking_tokens', tb)} tokens"
+                    log(f"llm: {ep['name']} thinking capped ({why}, source={s['usage'].get('thinking_token_source')}); asking for the answer")
+                    reserved = int(tb or 0)
+                    body2 = dict(body, messages=list(messages) + [{"role": "assistant", "content": "<think>\n" + s["reasoning"].strip() + "\n</think>\n\n"}],
+                                 add_generation_prompt=False, continue_final_message=True,
+                                 max_tokens=max(512, int(body["max_tokens"]) - reserved))
+                    limits.gate(ep, log)
+                    with limits.sems[ep["name"]]:
+                        s2 = _streamed(ep, body2, int(lc.get("timeout_s", 2400)),
+                                       token_counter=token_counter, clock=clock,
+                                       tokenizer_path_override=tokenizer_path(cfg))
+                    s = {"text": s2["text"], "reasoning": s["reasoning"] + s2["reasoning"], "finish": s2["finish"],
+                         "usage": dict(s2["usage"], thinking_capped=True, thinking_tokens=s["usage"].get("thinking_tokens", reserved),
+                                       thinking_token_source=s["usage"].get("thinking_token_source"),
+                                       thinking_finish=s["finish"], first_usage=s["usage"]),
+                         "raw": {"first": s["raw"], "continuation": s2["raw"]}}
                 if s["finish"] == "degenerate_repetition":
                     log(f"llm: {ep['name']} stream aborted: degenerate repetition ({s['usage'].get('abort')})")
                 return dict(s, endpoint=ep["name"], model=ep["model"], secs=round(time.time() - t),
@@ -266,7 +413,7 @@ def vision(cfg, limits: Limits, items: list, log) -> dict:
             reviews.append({"id": b["id"], "path": b["path"], "verdict": verdict, "issue": (v or {}).get("issue", txt[:200])})
     unparsed = sum(1 for r in reviews if r["verdict"] not in ("PASS", "FAIL"))
     st = core.FAIL if fails else (core.ERROR if unparsed == len(reviews) and reviews else core.PASS)
-    return {"status": st, "detail": f"vision {ep['model']}: {len(reviews)} crops, {fails} FAIL, {unparsed} unparsed (advisory; G4 review is CoS)", "reviews": reviews}
+    return {"status": st, "detail": f"vision {ep['model']}: {len(reviews)} crops, {fails} FAIL, {unparsed} unparsed (advisory; G4 requires review)", "reviews": reviews}
 
 
 # ======================================================================= evaluation
@@ -311,6 +458,19 @@ class Evaluator:
             if code != 0 or errs:
                 return f"{f}: " + (" | ".join(errs[:3]) if errs else f"check-only rc={code}: {txt.strip()[-300:]}")
         return ""
+
+    def behaviour_check(self, script: str, timeout_s: int, env: dict | None = None) -> str:
+        """Seconds-long behaviour pre-gate (run 20261117-1939: a follower hung the suite for 600 s).  The process
+        deadline is the guard: a call that never returns is killed and reported as a HANG.  '' if it passes."""
+        code, txt = sh([self.godot, "--headless", "--path", str(self.wt), "-s", script], cwd=self.wt, env=env, timeout=timeout_s)
+        if code == 124 or txt.startswith("TIMEOUT"):
+            return (f"behaviour check {script}: HANG: _advance_walker did not finish within {timeout_s}s "
+                    "(deadline guard; a loop that never ends, e.g. a while whose exit depends on popping a waypoint that is never reached)")
+        fails = re.findall(r"^ADVANCE_WALKER_CHECK FAIL: (.*)$", txt, re.M)
+        errs = core.import_errors(txt)
+        if code == 0 and "ADVANCE_WALKER_CHECK PASS" in txt and not fails and not errs:
+            return ""
+        return f"behaviour check {script}: " + (" | ".join(fails[:4]) or " | ".join(errs[:3]) or f"rc={code}, no PASS line: {txt.strip()[-300:]}")
 
     def renders(self, out: pathlib.Path, seed: int) -> dict:
         res = {}
@@ -405,6 +565,9 @@ class Evaluator:
         from PIL import Image, ImageDraw
         gdir = out / "gallery"
         gdir.mkdir(parents=True, exist_ok=True)
+        # Labels like "iter-01/after" are output subdirs; they must not become nested
+        # gallery paths (run 20261121-1212: save() failed because gallery/iter-01/ was missing).
+        safe_label = str(label).replace("/", "-").replace("\\", "-")
         items = []
         meta_p = out / "crossings" / "crossings-meta.json"
         boxes = self.cfg["gallery"]["crossing_boxes"]
@@ -417,24 +580,24 @@ class Evaluator:
                         im = Image.open(fr["path"]).convert("RGB").crop(tuple(box))
                         im4 = im.resize((im.width * 4, im.height * 4), Image.NEAREST)
                         if fi == 0:
-                            p = gdir / f"{label}-{cname}-m{mi}-t{m['t']:.2f}@4x.png"
+                            p = gdir / f"{safe_label}-{cname}-m{mi}-t{m['t']:.2f}@4x.png"
                             im4.save(p)
                             items.append({"id": p.stem, "path": str(p), "ask": self.cfg["gallery"]["crossing_ask"]})
                         if cname == m["crossing"]:
                             strip.append(im.resize((im.width * 2, im.height * 2), Image.NEAREST))
                 if strip:
-                    gif = gdir / f"{label}-{m['crossing']}-m{mi}-motion.gif"
+                    gif = gdir / f"{safe_label}-{m['crossing']}-m{mi}-motion.gif"
                     strip[0].save(gif, save_all=True, append_images=strip[1:], duration=250, loop=0)
                     w = sum(s.width for s in strip)
                     sheet = Image.new("RGB", (w, strip[0].height))
                     x = 0
                     for s in strip:
                         sheet.paste(s, (x, 0)); x += s.width
-                    sheet.save(gdir / f"{label}-{m['crossing']}-m{mi}-strip.png")
+                    sheet.save(gdir / f"{safe_label}-{m['crossing']}-m{mi}-strip.png")
         for pat, ask in self.cfg["gallery"].get("extra_crops", {}).items():
             for p in sorted(out.glob(pat))[:4]:
                 items.append({"id": p.parent.name + "/" + p.stem, "path": str(p), "ask": ask})
-        idx = ["# Gallery " + label, "", "Builder/loop does not self-certify (G4). CoS reviews.", ""]
+        idx = ["# Gallery " + label, "", "G4 requires independent review; this gallery is not a self-certification.", ""]
         for it in items:
             idx.append(f"- `{it['id']}`: {it['path']}")
         for g in sorted(gdir.glob("*.gif")):
@@ -471,6 +634,30 @@ class Evaluator:
 
 
 # ======================================================================= proposal
+def prompt_cases(job: dict) -> str:
+    """Optional behaviour/gate cases from the job yaml, injected into the PLAN prompt and the repair hint (G2)."""
+    return str(job.get("behaviour_cases") or "").strip()
+
+
+GODOT_472_FACTS = """GODOT 4.7.2 API AND TYPING (the parse check enforces these):
+- is_finite() is a global function, not a float method. Write is_finite(x), never x.is_finite().
+- Never use untyped := on a Variant or other untyped value (the parser cannot infer the type). Give an explicit type, e.g. var first_index: int = poly.size() - path_arr.size()."""
+
+PLAN_TAIL = """Write a short PLAN only (no function bodies, no fenced code). Use exactly this format:
+TARGET: <existing function to replace, e.g. _advance_walker>
+HELPER: <optional new helper signature, or NONE>
+APPROACH: <= {plan_chars} chars: how you will implement it
+ENCLOSING: names already in scope (parameters, locals, loop iterators) that the new body must not re-declare
+TYPES: explicit types you will give every local (never untyped := on a Variant)
+Do not write any GDScript yet."""
+
+CODE_PLAN_PREFIX = """Implement the PLAN below by replacing the whole target function (and the helper if the plan names one). Do not change the chosen target or the declared types unless the plan cannot parse.
+<plan>
+{plan}
+</plan>
+
+"""
+
 FIX_PROMPT = """You are fixing a realism defect in Lessville, a Godot 4.7 GDScript 2D town sim.
 Target: {tid} - {title}
 Job spec (follow it; do NOT repeat the failed approaches it lists):
@@ -484,6 +671,7 @@ Checks that pass now and MUST keep passing (any regression is auto-reverted):
 Source excerpts (exact text; unrelated functions are omitted and marked "# ... N lines omitted ..."):
 {files}
 {feedback}
+""" + GODOT_472_FACTS + """
 Answer with ONE JSON object only (it is schema-checked):
 {{"plan": "<= {plan_chars} chars: what you change and why it fixes the failing checks without breaking the passing ones",
   "edits": [{{"file": "<one of: {editable}>", "func": "<name of the function that contains the search text, or \\"\\" for top-level lines>",
@@ -535,6 +723,7 @@ REPAIR_MSG = """Your proposal was applied and the Godot 4.7 parse check FAILED:
 {perr}
 Offending code as it is in the file now (line numbers on the left are file lines, not part of the code):
 {offending}
+""" + GODOT_472_FACTS + """
 Send ONE corrected proposal in the same JSON format. It is applied on top of the file AS IT IS NOW (your previous change
 is already in it). {mode_rule} Fix the parse error and keep the intended behaviour. This is the only repair pass."""
 
@@ -599,7 +788,7 @@ class Loop:
         self.blocked: set = set()
         self.feedback: dict = {}
         self.rejections: dict = {}
-        if cfg.get("only_targets"):  # e.g. a single-job re-run (CoS third attempt at job1a)
+        if cfg.get("only_targets"):
             cfg["targets"] = [t for t in cfg["targets"] if t["id"] in cfg["only_targets"]]
 
     # ---------------------------------------------------------------- utils
@@ -624,8 +813,8 @@ class Loop:
         d.mkdir(exist_ok=True)
         n = len(list(d.glob("*.md"))) + 1
         txt = [f"# {self.run_id}-{n:02d}: {title}", "",
-               f"- Date (SGT): {now()}", "- Bot: Grok The Builder (BL-0167 realism loop, unattended)",
-               "- System: box renders + megatron qwen3.8-27b-nvfp4 / qwen3-vl-8b", "- Item: BL-0167 (job " + body.get("target", "") + ")"]
+               f"- Date (SGT): {now()}", "- Source: BL-0167 realism loop",
+               "- Item: BL-0167 (job " + body.get("target", "") + ")"]
         for k in ("what happened", "attempts and cost", "root cause", "fix", "guard proposal"):
             txt.append(f"- {k.capitalize()}: {body.get(k, 'TBD')}")
         (d / f"{self.run_id}-{n:02d}.md").write_text("\n".join(txt) + "\n")
@@ -689,17 +878,39 @@ class Loop:
             return ""
         return Evaluator(self.cfg, self.wt, self.limits, self.log).check_only(changed)
 
+    def behaviour_gate(self, job: dict) -> str:
+        """Job-declared behaviour pre-gate (behaviour_check / behaviour_timeout_s), with res:// refs to the editable functions."""
+        chk = job.get("behaviour_check")
+        if not chk or not self.cfg.get("godot"):
+            return ""
+        msg = Evaluator(self.cfg, self.wt, self.limits, self.log).behaviour_check(chk, int(job.get("behaviour_timeout_s", 8)))
+        if msg:
+            for f, names in (job.get("editable_funcs") or {}).items():
+                p = self.wt / f
+                src = p.read_text() if p.exists() else ""
+                for n in names:
+                    sp = core.func_decl_span(src, n)
+                    if sp:
+                        msg += f" (res://{f}:{src.count(chr(10), 0, sp[0]) + 1})"
+        return msg
+
     def _job(self, target: dict) -> dict:
         return yaml.safe_load((HERE / "jobs" / target["job"]).read_text()) if target.get("job") else {}
 
-    def build_fix_prompt(self, target: dict, results: dict) -> str:
+    def build_fix_prompt(self, target: dict, results: dict, plan: str | None = None) -> str:
         job = self._job(target)
         lc = self.cfg.get("llm", {})
         spec = job.get("spec") or ""
         if job.get("spec_md"):
-            md = pathlib.Path(job["spec_md"]).read_text().splitlines()
-            rng = job.get("spec_lines")  # [first, last], 1-based inclusive; default whole file
-            spec = (spec + "\n" if spec else "") + "\n".join(md[rng[0] - 1:rng[1]] if rng else md)
+            md_path = pathlib.Path(job["spec_md"])
+            if not md_path.is_file():
+                alt = HERE / "fixtures" / md_path.name
+                if alt.is_file():
+                    md_path = alt
+            if md_path.is_file():
+                md = md_path.read_text().splitlines()
+                rng = job.get("spec_lines")  # [first, last], 1-based inclusive; default whole file
+                spec = (spec + "\n" if spec else "") + "\n".join(md[rng[0] - 1:rng[1]] if rng else md)
         spec = spec or target.get("title", "")
         fails = "\n".join(f"- {k}: {v.get('detail', '')}" for k, v in sorted(results.items()) if v.get("status") in (core.FAIL, core.ERROR))
         passing = ", ".join(sorted(core.passing(results)))
@@ -707,10 +918,25 @@ class Loop:
         editable = [f for f in job.get("context_files", []) if f.startswith(tuple(self.cfg["allowed_edit_prefixes"])) and f not in job.get("read_only", [])]
         fb = (getattr(self, "feedback", {}) or {}).get(target["id"])
         feedback = (f"\nPREVIOUS ATTEMPT WAS REJECTED (do not repeat it): {fb}\n" if fb else "")
+        if plan:
+            feedback = CODE_PLAN_PREFIX.format(plan=plan.rstrip().replace('{', '{{').replace('}', '}}')) + feedback
         if job.get("edit_mode") == "whole_function":
             head = FIX_PROMPT[:FIX_PROMPT.index("Answer with ONE JSON object")]
-            cf = job.get("context_funcs") or {}
+            cf = job.get("editable_funcs") or job.get("context_funcs") or {}
             funcs = "; ".join(f"{f}: " + ", ".join(n for n in cf.get(f, []) if not n.startswith("re:")) for f in editable if cf.get(f)) or "any in the excerpts"
+            # G21: give the model every name already declared in the functions it may rewrite (run 20261116-2054).
+            names = []
+            for f in editable:
+                src_path = self.wt / f
+                src = src_path.read_text() if src_path.exists() else ""
+                for n in cf.get(f, []):
+                    sp = core.func_decl_span(src, n) if not n.startswith("re:") else None
+                    if sp:
+                        names.append(f"  {n}: " + ", ".join(core.declared_names(src[sp[0]:sp[1]])))
+            if names:
+                feedback = ("\nNames already declared in the functions you may replace (parameters, locals, loop variables). Inside a nested "
+                            "block never re-declare a name that an enclosing block or the parameters already declare (GDScript forbids "
+                            "shadowing; the harness rejects it before applying):\n" + "\n".join(names) + "\n" + feedback)
             tail = BLOCKS_TAIL if job.get("answer_format") == "code_blocks" else FUNC_TAIL
             return (head + tail).format(tid=target["id"], title=target.get("title", ""), spec=spec, fails=fails, passing=passing,
                                              files=files, feedback=feedback, editable=", ".join(editable), plan_chars=int(lc.get("fix_plan_chars", 2000)),
@@ -719,20 +945,60 @@ class Loop:
                                  files=files, feedback=feedback, editable=", ".join(editable), plan_chars=int(lc.get("fix_plan_chars", 2000)),
                                  max_replace=int(lc.get("fix_max_replace_chars", 2500)), max_total=int(lc.get("fix_max_total_replace_chars", 6000)))
 
+    def build_plan_prompt(self, target: dict, results: dict) -> str:
+        """Short PLAN call (no function bodies). Shares the fix context, including Godot 4.7.2 facts."""
+        prompt = self.build_fix_prompt(target, results)
+        lc = self.cfg.get("llm", {})
+        tail = PLAN_TAIL.format(plan_chars=int(lc.get("fix_plan_chars", 2000)))
+        cases = prompt_cases(self._job(target))
+        extra = ("\n" + cases + "\n") if cases else ""
+        for mark in ("Answer with ONE JSON object", "Answer in this plain-text format"):
+            i = prompt.find(mark)
+            if i >= 0:
+                return prompt[:i] + extra + tail
+        return prompt + extra + "\n" + tail
+
+    def _plan_code_split(self, job: dict) -> bool:
+        return bool(self.cfg.get("llm", {}).get("fix_plan_code_split"))
+
+    def _fix_llm_kwargs(self, job: dict, *, plan: bool = False) -> dict:
+        lc = self.cfg["llm"]
+        if plan:
+            max_tokens = int(lc.get("fix_plan_max_tokens", 4096))
+            think_budget = int(lc.get("fix_plan_thinking_budget", 2048)) or None
+            rf = None
+        else:
+            max_tokens = int(lc.get("fix_max_tokens", 12000))
+            think_budget = int(lc.get("fix_thinking_budget", 0)) or None
+            rf = self._response_format(job, self._editable(job))
+        return dict(max_tokens=max_tokens, thinking=bool(lc.get("fix_thinking", False)), response_format=rf,
+                    stream=bool(lc.get("fix_stream", False)), think_budget=think_budget,
+                    wall_s=float(lc.get("fix_thinking_wall_s", 240)))
+
     def propose_fix(self, target: dict, results: dict, out_dir: pathlib.Path | None = None) -> tuple[str, dict]:
         job = self._job(target)
-        lc = self.cfg["llm"]
-        editable = [f for f in job.get("context_files", []) if f.startswith(tuple(self.cfg["allowed_edit_prefixes"])) and f not in job.get("read_only", [])]
-        plan_chars = int(lc.get("fix_plan_chars", 2000))
-        prompt = self.build_fix_prompt(target, results)
         d = out_dir or self.cur_dir
+        if self._plan_code_split(job):
+            plan_prompt = self.build_plan_prompt(target, results)
+            (d / "plan.prompt.txt").write_text(plan_prompt)
+            r_plan = llm(self.cfg, self.limits, [{"role": "user", "content": plan_prompt}], self.log,
+                         **self._fix_llm_kwargs(job, plan=True))
+            save_raw(d, r_plan, "plan")
+            plan_text = (r_plan.get("text") or "").strip()
+            if not plan_text:
+                return r_plan.get("text") or "", r_plan
+            prompt = self.build_fix_prompt(target, results, plan=plan_text)
+            (d / "prompt.txt").write_text(prompt)
+            r = llm(self.cfg, self.limits, [{"role": "user", "content": prompt}], self.log,
+                    **self._fix_llm_kwargs(job, plan=False))
+            save_raw(d, r)
+            return r["text"], r
+        prompt = self.build_fix_prompt(target, results)
         (d / "prompt.txt").write_text(prompt)
         # Root cause of run 20261116-1409: thinking on + 16k cap -> all tokens spent in <think>, empty content.
         # Fix proposals: thinking off, strict JSON schema (server-side guided decoding), file enum = editable files.
-        rf = self._response_format(job, editable)
         r = llm(self.cfg, self.limits, [{"role": "user", "content": prompt}], self.log,
-                max_tokens=int(lc.get("fix_max_tokens", 12000)), thinking=bool(lc.get("fix_thinking", False)), response_format=rf,
-                stream=bool(lc.get("fix_stream", False)))
+                **self._fix_llm_kwargs(job, plan=False))
         save_raw(d, r)
         return r["text"], r
 
@@ -761,11 +1027,19 @@ class Loop:
                 "Give every function you change again IN FULL (whole-function items; same rules)." if job.get("edit_mode") == "whole_function"
                 else "Edits must match the file as it is now.")
         msg = REPAIR_MSG.format(perr=perr, offending=offending, mode_rule=rule)
+        cases = prompt_cases(job)
+        if cases:
+            if GODOT_472_FACTS in msg:
+                msg = msg.replace(GODOT_472_FACTS, GODOT_472_FACTS + "\n" + cases)
+            else:
+                msg = msg + "\n" + cases
         (d / "repair.prompt.txt").write_text(msg)
         r = llm(self.cfg, self.limits, [{"role": "user", "content": prompt}, {"role": "assistant", "content": prev_text},
                                         {"role": "user", "content": msg}], self.log,
                 max_tokens=int(lc.get("fix_max_tokens", 12000)), thinking=bool(lc.get("fix_thinking", False)),
-                response_format=self._response_format(job, self._editable(job)), stream=bool(lc.get("fix_stream", False)))
+                response_format=self._response_format(job, self._editable(job)), stream=bool(lc.get("fix_stream", False)),
+                think_budget=int(lc.get("fix_thinking_budget", 0)) or None,
+                wall_s=float(lc.get("fix_thinking_wall_s", 240)))
         save_raw(d, r, "repair")
         return r["text"], r
 
@@ -788,7 +1062,7 @@ class Loop:
                        "\n".join(f"{n:5d}{'>' if n == line else ' '} {lines[n - 1]}" for n in range(lo, hi + 1)))
         return "\n".join(out)[:12000] or "(no file:line in the error; see the error text)"
 
-    def _apply_proposal(self, job: dict, text: str, meta: dict, rec: dict) -> list:
+    def _apply_proposal(self, job: dict, text: str, meta: dict, rec: dict, extra_allowed=()) -> list:
         """Parse, size-check, validate and apply one proposal (search/replace or whole-function). ValueError on rejection."""
         lc = self.cfg.get("llm", {})
         prefixes = tuple(self.cfg["allowed_edit_prefixes"])
@@ -802,22 +1076,41 @@ class Loop:
             if not fs:
                 self.log(f"proposal rejected ({why_p}); raw in {self.cur_dir}; content head: {text[:300]!r}")
                 raise ValueError(f"proposal rejected: {why_p}")
-            sizes = [len(f["code"]) for f in fs]
+            rec["raw_code_chars"] = [len(f["code"]) for f in fs]
+            for f in fs:  # think-aloud comment runs never reach the file (run 20261117-1939)
+                f["code"] = core.strip_comment_runs(f["code"])
+            sizes = [core.code_chars(f["code"]) for f in fs]
             rec["replace_chars"] = sum(sizes)
             mf, mt = int(lc.get("fix_max_func_chars", 6000)), int(lc.get("fix_max_total_func_chars", 12000))
             if max(sizes) > mf or sum(sizes) > mt:
-                raise ValueError(f"functions too large: code chars {sizes} (cap {mf} each, {mt} total)")
-            shown = job.get("context_funcs") or {}
+                raise ValueError(f"functions too large: code chars without comments {sizes} (cap {mf} each, {mt} total)")
+            shown = job.get("editable_funcs") or job.get("context_funcs") or {}
+            added = []
             for f in fs:
                 names = [n for n in shown.get(f["file"], []) if not n.startswith("re:")]
                 p = self.wt / f["file"]
                 exists = p.exists() and core.func_decl_span(p.read_text(), f["target"]) is not None
-                if names and exists and f["target"] not in names:
-                    raise ValueError(f"edits do not apply: function {f['target']!r} was not shown and may not be replaced (allowed: {names})")
+                if not exists:
+                    added.append(f["target"])
+                # Helpers this iteration already added (first pass) stay replaceable in the repair (run 20261116-2054).
+                if names and exists and f["target"] not in names and f["target"] not in extra_allowed:
+                    raise ValueError(f"edits do not apply: function {f['target']!r} was not shown and may not be replaced (allowed: {names + list(extra_allowed)})")
             bad = core.check_functions(self.wt, fs, prefixes, allow_new=bool(job.get("allow_new_functions")))
             if bad:
                 raise ValueError(f"edits do not apply (whole function mode): {bad}")
-            return core.apply_functions(self.wt, fs, prefixes, allow_new=bool(job.get("allow_new_functions")))
+            changed = core.apply_functions(self.wt, fs, prefixes, allow_new=bool(job.get("allow_new_functions")))
+            rec["added_funcs"] = sorted(set(added) | set(extra_allowed))
+            # G21 scope gate: re-declarations of enclosing-scope names, with file lines (fed to the repair like a parse error).
+            scope = []
+            for f in fs:
+                src = (self.wt / f["file"]).read_text()
+                sp = core.func_decl_span(src, f["target"])
+                l0 = src.count("\n", 0, sp[0])
+                for e in core.scope_redeclarations(src[sp[0]:sp[1]]):
+                    ln = int(re.match(r"line (\d+)", e).group(1))
+                    scope.append(f"{f['file']}: SCOPE ERROR in func {f['target']}: {e} (res://{f['file']}:{l0 + ln})")
+            rec["scope_errors"] = scope
+            return changed
         edits, why_p = core.parse_proposal(text, meta.get("finish"), meta.get("usage"))
         rec["edits"], rec["parse"] = len(edits), why_p
         if not edits:
@@ -860,20 +1153,23 @@ class Loop:
                 changed = self._apply_proposal(job, text, meta, rec)
                 rec["changed"] = changed
                 # G20 parse pre-check of every patched file inside the iteration; ONE repair pass on failure.
-                perr = self.parse_gate(changed)
+                perr = " | ".join(rec.get("scope_errors") or []) or self.parse_gate(changed) or self.behaviour_gate(job)
                 rec["parse_gate"] = perr or "ok"
                 if perr:
                     self.log(f"iter {i}: patch broke parse; one repair pass: {perr[:300]}")
                     rep_ = {"first_error": perr[:600]}
                     rec["repair"] = rep_
                     try:
-                        text2, meta2 = self.repair_fix(target, text, perr, self.offending_code(perr, changed))
+                        added = rec.get("added_funcs") or []
+                        offending = self.offending_code(perr, changed) + (
+                            f"\nHelpers you added in this iteration (you may resend them in full): {', '.join(added)}" if added else "")
+                        text2, meta2 = self.repair_fix(target, text, perr, offending)
                         rep_["model"] = f"{meta2.get('model')}@{meta2.get('endpoint')} {meta2.get('secs')}s {(meta2.get('usage') or {}).get('completion_tokens')} tok finish={meta2.get('finish')}"
-                        changed = sorted(set(changed) | set(self._apply_proposal(job, text2, meta2, rep_)))
+                        changed = sorted(set(changed) | set(self._apply_proposal(job, text2, meta2, rep_, extra_allowed=tuple(added))))
                     except Exception as ex2:
                         raise ValueError(f"patch broke parse: {perr}; repair pass failed: {str(ex2)[:300]}")
                     rec["changed"] = changed
-                    perr2 = self.parse_gate(changed)
+                    perr2 = " | ".join(rep_.get("scope_errors") or []) or self.parse_gate(changed) or self.behaviour_gate(job)
                     rep_["parse_gate"] = perr2 or "ok"
                     if perr2:
                         raise ValueError(f"patch broke parse after 1 repair pass: {perr2} (first error: {perr[:300]})")
@@ -912,8 +1208,7 @@ class Loop:
                 dirty = self.git.git("status", "--porcelain")
                 if dirty:
                     self.git.git("add", "-A", "--", "scripts", "test", "tools", "config")
-                    name, email = re.match(r"(.*) <(.*)>", self.cfg["author"]).groups()
-                    self.git.git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-q", "-m", f"loop {self.run_id} i{i:02d}: REJECTED candidate for {target['id']} (audit only)", check=False)
+                    self.git.git(*self.git.author_args(self.cfg["author"]), "commit", "-q", "-m", f"loop {self.run_id} i{i:02d}: REJECTED candidate for {target['id']} (audit only)", check=False)
             except Exception:
                 pass
             self.git.git("checkout", "-q", "-f", self.run_branch)
@@ -929,7 +1224,7 @@ class Loop:
                     "target": target["id"], "what happened": " || ".join(self.rejections[target["id"]]),
                     "attempts and cost": f"{n} local-model attempts (+ at most 1 repair pass each), no spend",
                     "root cause": f"NOT YET WRITTEN: write {self.run_dir}/ROOT-CAUSE-{target['id']}.md from iter-NN/prompt.txt, proposal*.txt, repair*.txt and the replayed diffs before any further attempt",
-                    "fix": "human or CoS decision; the loop will not try a third time", "guard proposal": "G1 applied by the harness"})
+                    "fix": "owner decision; the loop will not try a third time", "guard proposal": "G1 applied by the harness"})
             if isinstance(ex, RuntimeError) and "unavailable" in str(ex):
                 rec["error_sig"] = sig
         return rec
@@ -1083,10 +1378,10 @@ def summarize(run_dir: pathlib.Path, cfg: dict | None = None) -> None:
         L += ["", f"**Stopped:** {stop['stop']} ({stop['time']})"]
     galleries = sorted(run_dir.glob("*/gallery/index.md")) + sorted(run_dir.glob("*/*/gallery/index.md"))
     if galleries:
-        L += ["", "## Crop galleries (for CoS G4 review; the loop does not self-certify)"] + [f"- {g}" for g in galleries]
+        L += ["", "## Crop galleries (for independent G4 review)"] + [f"- {g}" for g in galleries]
     lessons = sorted((run_dir / "lessons").glob("*.md")) if (run_dir / "lessons").exists() else []
     if lessons:
-        L += ["", "## Lessons (Lessons Keeper format)"] + [f"- {x}" for x in lessons]
+        L += ["", "## Lessons"] + [f"- {x}" for x in lessons]
     (run_dir / "SUMMARY.md").write_text("\n".join(L) + "\n")
 
 
@@ -1139,10 +1434,17 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=["start", "run", "stop", "status", "summarize", "dry-propose"])
     ap.add_argument("arg", nargs="?")
     ap.add_argument("--config", default=str(DEFAULT_CFG))
+    ap.add_argument("--config-base", type=pathlib.Path, help=argparse.SUPPRESS)
     ap.add_argument("--run-id", default=None)
     ap.add_argument("--out", default=None, help="dry-propose: directory for prompt/raw/result")
     a = ap.parse_args(argv)
-    cfg = load_cfg(a.config)
+    cfg = load_cfg(a.config, a.config_base)
+    if a.cmd in ("start", "run"):
+        try:
+            preflight_tokenizer(cfg)
+        except FileNotFoundError as e:
+            print(e, file=sys.stderr)
+            return 2
     runs = pathlib.Path(cfg["runs_dir"])
     runs.mkdir(parents=True, exist_ok=True)
     if a.cmd == "run":
@@ -1165,8 +1467,11 @@ def main(argv=None) -> int:
         shutil.copytree(HERE, frozen, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(a.config, frozen / "config.yaml")
         logf = open(runs / rid / "stdout.log", "a")
-        p = subprocess.Popen([sys.executable, str(frozen / "loop.py"), "run", "--config", str(frozen / "config.yaml"), "--run-id", rid],
-                             stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd="/")
+        p = subprocess.Popen(
+            [sys.executable, str(frozen / "loop.py"), "run", "--config", str(frozen / "config.yaml"),
+             "--config-base", str(pathlib.Path(a.config).resolve().parent), "--run-id", rid],
+            stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+        )
         (runs / "current.json").write_text(json.dumps({"run_id": rid, "pid": p.pid, "phase": "starting", "run_dir": str(runs / rid), "updated": now()}))
         print(f"started run {rid} pid {p.pid}; summary: {runs / rid / 'SUMMARY.md'}")
         return 0

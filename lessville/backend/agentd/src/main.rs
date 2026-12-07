@@ -97,10 +97,7 @@ async fn main() {
         .expect("LessDB session");
     let store = Arc::new(Store::new(session, engine.clone()));
 
-    let existing = engine
-        .tables_async()
-        .await
-        .expect("list stored tables; refusing fresh initialization on read failure");
+    let existing = engine.tables_async().await.unwrap_or_default();
     for (name, ddl) in TABLES {
         if !existing.iter().any(|t| t == name) {
             store
@@ -110,22 +107,24 @@ async fn main() {
         }
     }
 
-    let snapshot = store
-        .run(
-            0,
-            "world",
-            "load world snapshot",
-            "SELECT v, sim_minute FROM lv_kv WHERE k = 'world' OR k LIKE 'world:%' ORDER BY sim_minute DESC, k DESC LIMIT 1",
-        )
-        .await
-        .expect("load stored world; refusing fresh initialization on read failure");
-    // Read legacy revisions before compaction can discard a newer replaced key.
+    // LessDB UNIQUE is eventually exact: a replaced key can have one row per part until
+    // OPTIMIZE (docs/DESIGN-DECISIONS.md D6). Collapse the latest-state tables first, then
+    // still read the newest snapshot explicitly.
     for t in LATEST_STATE_TABLES {
         if let Err(e) = collapse(&engine, t).await {
             eprintln!("FATAL: could not collapse {t} before resume: {e}");
             std::process::exit(2);
         }
     }
+    let snapshot = store
+        .run(
+            0,
+            "world",
+            "load world snapshot",
+            "SELECT v, sim_minute FROM lv_kv WHERE k = 'world' ORDER BY sim_minute DESC LIMIT 1",
+        )
+        .await
+        .unwrap_or_default();
     let gateway = llm::from_env();
     let (llm_tx, llm_rx) = mpsc::unbounded_channel();
     let mut sim = Sim {
@@ -133,10 +132,10 @@ async fn main() {
         w: World::fresh(1),
         llm: gateway.as_ref().map(|_| llm_tx),
     };
-    match snapshot.first().map(|r| {
-        serde_json::from_str::<World>(&s(r, "v"))
-            .expect("stored world is invalid; refusing to replace it with a fresh world")
-    }) {
+    match snapshot
+        .first()
+        .and_then(|r| serde_json::from_str::<World>(&s(r, "v")).ok())
+    {
         Some(mut w) => {
             w.hydrate();
             let counts = count_rows(&store, w.minute).await;
@@ -283,15 +282,10 @@ async fn main() {
                 if !sim.w.paused {
                     acc += 0.2 * sim.w.speed as f64; // x1 = 2 sim-minutes per second
                     let mut steps = 0;
-                    while acc >= 1.0 && steps < 8 && !sim.w.paused {
+                    while acc >= 1.0 && steps < 8 {
                         acc -= 1.0;
                         steps += 1;
                         sim.advance().await;
-                        if sim.w.stop_at.is_some_and(|end| sim.w.minute >= end) {
-                            sim.w.paused = true;
-                            sim.w.stop_at = None;
-                            sim.persist().await;
-                        }
                         changed = true;
                     }
                 } else {
@@ -334,40 +328,14 @@ async fn main() {
         .layer(CorsLayer::permissive())
         .with_state(app.clone());
 
-    let bind = std::env::var("LESSVILLE_BIND").unwrap_or_else(|_| "0.0.0.0".into());
-    let listener = tokio::net::TcpListener::bind((bind.as_str(), port))
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await
         .expect("bind");
     eprintln!(
-        "lessville-agentd listening on {bind}:{port}, LessDB data dir {}",
+        "lessville-agentd listening on 0.0.0.0:{port}, LessDB data dir {}",
         data_dir.display()
     );
-    axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
-            #[cfg(unix)]
-            {
-                let mut term =
-                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                        .expect("SIGTERM");
-                tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
-            }
-            #[cfg(not(unix))]
-            let _ = tokio::signal::ctrl_c().await;
-            let mut sim = app.sim.lock().await;
-            sim.persist().await;
-            sim.w.paused = true;
-            for (table, _) in TABLES {
-                let engine = app.store.engine.clone();
-                let table = table.to_string();
-                tokio::task::spawn_blocking(move || engine.flush(&table))
-                    .await
-                    .expect("flush task")
-                    .expect("flush on shutdown");
-            }
-            eprintln!("World saved and flushed on shutdown");
-        })
-        .await
-        .expect("serve");
+    axum::serve(listener, router).await.expect("serve");
 }
 
 /// UNIQUE (replacing) tables holding "latest state per key".
@@ -499,15 +467,8 @@ fn spawn_live_weather(app: &App) {
                     .map(|d| d.as_secs() as i64)
                     .unwrap_or(0);
                 let mut sim = weather_app.sim.lock().await;
-                sim.apply_external_weather(
-                    code,
-                    temperature,
-                    wind,
-                    observed_at,
-                    "open-meteo-free",
-                    refresh_secs,
-                )
-                .await;
+                sim.apply_external_weather(code, temperature, wind, observed_at, "open-meteo-free")
+                    .await;
                 sim.persist().await;
                 drop(sim);
                 refresh(&weather_app).await;
@@ -563,11 +524,6 @@ async fn control(State(app): State<App>, Json(c): Json<Control>) -> Response {
         match c.action.as_str() {
             "pause" => sim.w.paused = true,
             "resume" => sim.w.paused = false,
-            "run_day" => {
-                sim.w.stop_at = Some(sim.w.minute + DAY);
-                sim.w.speed = 8;
-                sim.w.paused = false;
-            }
             "step" => {
                 for _ in 0..5 {
                     sim.advance().await;

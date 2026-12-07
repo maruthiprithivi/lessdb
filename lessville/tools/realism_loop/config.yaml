@@ -1,37 +1,44 @@
-# BL-0167 Lessville realism loop config.  Limits are Machine Steward's slot terms
-# (INVENTORY.md, 2026-11-16 13:55 SGT) and are enforced in loop.py (class Limits).
-repo: /workspace/lessville-godot-src/work
+# BL-0167 Lessville realism loop. Relative paths are based on this file.
+repo: ../..
 base_branch: loop/base            # main + step2b tests + step3-attire + step4-office-bed (local)
-worktree: /workspace/lessville-godot-src/work-loop-run
-runs_dir: /workspace/shared/ai-hq/results/lessville/BL-0167/runs
-spec: /workspace/shared/ai-hq/results/lessville/BL-0167/realism-spec.yaml
-godot: /tmp/godot-4.7.2/Godot_v4.7.2-stable_linux.x86_64
-author: Maruthi Prithivirajan <maruthiprithivi@gmail.com>
+worktree: ../../../lessville-loop-worktree
+runs_dir: ../../dist/realism-loop
+spec: ../../out/realism-spec.yaml
+godot: godot
 allowed_edit_prefixes: [scripts/, test/, tools/realism_checks/, config/]
 
 endpoints:
-  - {name: megatron-qwen38, role: text, url: "http://127.0.0.1:18000/v1", model: qwen3.8-27b-nvfp4, box: megatron, max_concurrent: 2}
-  - {name: bumble-qwen38, role: text, url: "http://127.0.0.1:18001/v1", model: qwen3.8-27b-nvfp4, box: bumble, max_concurrent: 2, fallback_only: true}  # never 01:45-03:00 SGT
-  - {name: megatron-vl, role: vision, url: "http://127.0.0.1:18002/v1", model: qwen3-vl-8b, box: megatron, max_concurrent: 2}
+  - {name: primary-text, role: text, url: "http://127.0.0.1:18000/v1", url_env: LESSVILLE_LOOP_TEXT_URL, model: qwen3.8-27b-nvfp4, box: primary, max_concurrent: 2}
+  - {name: fallback-text, role: text, url: "http://127.0.0.1:18001/v1", url_env: LESSVILLE_LOOP_FALLBACK_URL, model: qwen3.8-27b-nvfp4, box: secondary, max_concurrent: 2, fallback_only: true}
+  - {name: primary-vision, role: vision, url: "http://127.0.0.1:18002/v1", url_env: LESSVILLE_LOOP_VISION_URL, model: qwen3-vl-8b, box: primary, max_concurrent: 2}
 
 limits:
-  megatron_ssh: megatron
-  megatron_mem_pause_pct: 85      # pause (back off, retry) above this
-  megatron_mem_stop_pct: 95       # stop
+  mem_pause_pct: 85
+  mem_stop_pct: 95
   backoff_s: 30
   backoff_tries: 40
-  box_parallel_godot: 3           # renders/sims run on the box today (see README: megatron executor)
-  megatron_render: {enabled: false, slice: bench.slice, max_cpus: 6, max_mem_gib: 12, gpu: false}
+  box_parallel_godot: 3
 
 llm: {max_tokens: 16000, thinking: true, temperature: 0.2, timeout_s: 2400, context_chars: 160000,
       # fix proposals (ROOT-CAUSE-unparseable-patch.md, run 20261116-1409): thinking off, strict JSON schema, output-only budget
-      fix_thinking: false, fix_max_tokens: 8192, fix_plan_chars: 2000, fix_max_edits: 8,
+      fix_thinking: true, fix_max_tokens: 12288, fix_plan_chars: 2000, fix_max_edits: 8,
       # run 20261116-1525 (ROOT-CAUSE-iter1-parse-iter2-truncation.md): minimal edits only, rejected before apply
       fix_max_replace_chars: 2500, fix_max_total_replace_chars: 6000,
       # run 20261116-1653 (ROOT-CAUSE-job1a-scope.md): whole-function jobs (edit_mode: whole_function)
       fix_max_func_chars: 6000, fix_max_total_func_chars: 12000, fix_max_funcs: 6,
       # run 20261116-2022 (ROOT-CAUSE-job1a-arc-follower.md): stream fix calls, abort on degenerate repetition
-      fix_stream: true}
+      fix_stream: true,
+      # run 20261117-2007 (ROOT-CAUSE-job1a-arc-follower.md): 2k cap cut thinking off before any code;
+      # after the forced close the model wrote only PLAN. Raise cap to 6k (G20 still capped) and
+      # keep a 6144-token answer budget for the continuation (fix_max_tokens 12288 - 6144).
+      # run 20261120-0811 / L-0052: count thinking tokens from server usage or the model tokenizer,
+      # never stream deltas; prove the cap binds on a probe before relying on the raised max_tokens.
+      # Hard 240s wall clock on the fix-call thinking stream.
+      fix_thinking_budget: 6144, fix_thinking_wall_s: 240,
+      # run 20261120-1034 / L-0056 / G21 (Maruthi 21 Nov): Godot 4.7.2 API facts in the prompt,
+      # then a short PLAN call and a CODE call that implements it (token-accurate cap + 240s wall kept).
+      fix_plan_code_split: true, fix_plan_max_tokens: 4096, fix_plan_thinking_budget: 2048,
+      tokenizer: fixtures/qwen38-tokenizer.json}
 max_attempts_per_target: 2        # G1: park a target after this many rejected attempts (each gets at most 1 repair pass)
 # only_targets: [job1a-arc-follower]   # optional: restrict a run to these targets
 
@@ -89,7 +96,7 @@ targets:   # in priority order; job 1 first
   - {id: gen-wind-leaf-rustle, kind: generate_check, attribute: environment.wind.normal_day_leaf_rustle_not_tree_sway}
   - {id: gen-sky-sg-twilight, kind: generate_check, attribute: environment.sky.keyed_to_sg_sunrise_sunset_twilight}
 
-# Advisory: counted for "done" (every review passes) but never triggers a revert (VLM verdicts are noisy; G4 is CoS).
+# Advisory: counted for "done" but never triggers a revert; G4 requires review.
 advisory_checks: [vision.crop_review]
 
 # Suite checks that are aggregated in the log (no per-case PASS line) map to suite.other_checks.

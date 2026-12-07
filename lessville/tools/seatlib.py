@@ -17,7 +17,6 @@ def load_catalog(path: Path = CATALOG_PATH) -> dict:
     return json.loads(path.read_text())
 
 
-# Must match WorldScale.TOWN_ACTOR; the seat contact calibration is unchanged.
 TOWN_SCALE = 0.62 / 0.677
 
 

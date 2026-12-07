@@ -61,7 +61,8 @@ func _ready() -> void:
 	bg.color = K.BG
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
-	api = Api.new()
+	if api == null:
+		api = Api.new()
 	add_child(api)
 	api.state_received.connect(_on_state)
 	api.connection_changed.connect(_on_connection)
@@ -114,7 +115,7 @@ func _build_title() -> void:
 	var notice := K.panel(Color("2a2414"), K.ACCENT, 10)
 	notice.add_child(K.label(DISCLAIMER, 14, Color("f6e7c1"), true))
 	v.add_child(notice)
-	v.add_child(K.label("A neighbourhood of 17: five main characters and 12 supporting neighbours, with 83 more residents in the surrounding districts. Follow meals, work, rest, conversations and memories across continuous days. All 100 lives continue in the saved world; only people outdoors in this neighbourhood appear on its streets.", 16, K.MUTED, true))
+	v.add_child(K.label("Five neighbours live one shared day. They message each other, remember what happened and change what they do next — and every memory, message and decision is a real row in an embedded LessDB database that you can inspect.", 16, K.MUTED, true))
 	var how := VBoxContainer.new()
 	how.add_theme_constant_override("separation", 4)
 	for line: String in [
@@ -492,7 +493,7 @@ func _on_state(s: Dictionary) -> void:
 	var source := "live Open-Meteo" if String(c.get("weather_source", "")) == "open-meteo-free" else "seeded fallback"
 	weather_lbl.text = "%s · %s · %s · %s%s" % [weather, readings, phase, source, (" · paused" if paused else "")]
 	weather_lbl.tooltip_text = "Weather source: %s. Open-Meteo attribution: https://open-meteo.com/en/licence" % source
-	db_lbl.text = "%d local · %d nearby" % [int(s.get("population", {}).get("town_center", 17)), int(s.get("population", {}).get("surrounding", 83))]
+	db_lbl.text = "LessDB · %d SQL statements" % int(s.get("statements", 0))
 	var pub := bool(s.get("public", false))
 	if pub != public_mode:
 		public_mode = pub
@@ -763,16 +764,12 @@ func _render_mind() -> void:
 	h.add_child(v)
 	v.add_child(K.label("%s — %s" % [a.get("name"), a.get("title")], 17, K.TEXT, true))
 	v.add_child(K.label("%s · %s" % [a.get("place"), a.get("activity")], 13, K.MUTED, true))
-	var life: Dictionary = a.get("life", {})
-	if not life.is_empty():
-		v.add_child(K.label("Hunger %d · Fatigue %d · Social need %d / 100" % [roundi(float(life.get("hunger", 0))), roundi(float(life.get("fatigue", 0))), roundi(float(life.get("social_need", 0)))], 12, K.TEXT, true))
-		v.add_child(K.label("Meals completed: %d" % int(life.get("meals_completed", 0)), 11, K.MUTED, true))
 	var pres: Dictionary = a.get("presence", {}) if a.get("presence") is Dictionary else {}
 	if not pres.is_empty():
 		var held := String(pres.get("hands", "free"))
 		if held == "carrying" and pres.get("item") != null:
 			held = "carrying %s" % String(pres.get("item")).replace("_", " ")
-		var with := " · with Mochi" if pres.get("companion") == "mochi" else ""
+		var with := " · with Mochi" if String(pres.get("companion", "")) == "mochi" else ""
 		var around: Array = pres.get("surroundings", [])
 		var near: Array = pres.get("nearby", [])
 		v.add_child(K.label("Presence: attending to %s · hands %s%s · %s" % [pres.get("attention", "?"), held, with, String(pres.get("setting", "")).replace("_", " ")], 12, K.TEXT, true))
@@ -1160,7 +1157,7 @@ func _research_frontier_panel() -> Control:
 		v.add_child(K.label("Latest: %s · %s · seed %s" % [String(recent.get("agent", "")).capitalize(), String(recent.get("option", "")), String(recent.get("replay_key", ""))], 11, Color("f0b6a8"), true))
 	if not signals.is_empty():
 		var gap_signal: Dictionary = signals[0]
-		v.add_child(K.label("Gap: %s · %s · recurrence %s · state %s" % [String(gap_signal.get("capability", "")), String(gap_signal.get("situation", "")), str(gap_signal.get("recurrence", 0)), String(gap_signal.get("state", "candidate"))], 11, Color("c29cff"), true))
+		v.add_child(K.label("Gap: %s · %s · recurrence %s · state %s" % [String(gap_signal.get("capability", "")), String(gap_signal.get("situation", "")), String(gap_signal.get("recurrence", 0)), String(gap_signal.get("state", "candidate"))], 11, Color("c29cff"), true))
 	if not proposals.is_empty():
 		v.add_child(K.label("Proposal: %s · candidate only · no automatic schema or policy change" % String(proposals[0]), 11, Color("71c7c5"), true))
 	return p

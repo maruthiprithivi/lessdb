@@ -311,7 +311,7 @@ INTERIOR_SCALE = 1.2
 HIP_ROW = 78
 SEATS_JSON = ROOT / "config/seats.json"
 
-# The two review scenes CoS inspects. Hips come from seats.json; the frame is
+# The two review scenes review inspects. Hips come from seats.json; the frame is
 # the one InteriorView._draw_agent_row selects: _frame_key returns lin_seat_e/w
 # (interior_view.gd _side_frame / _frame_key), then Attire.apply_key
 # (attire.gd) rewrites it to lin_plain_seat_e/w when Lin is settled indoors.

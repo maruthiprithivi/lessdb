@@ -16,15 +16,10 @@ use tokio::sync::mpsc;
 
 use crate::store::{Row, Store, i, q, s};
 
-mod daily_life;
-use daily_life::Life;
-
 pub const DAY: i64 = 1440;
 pub const DAY_START: i64 = 390; // 06:30
 pub const DAY_END: i64 = 1320; // 22:00
 const FEED_CAP: usize = 120;
-pub const SUPPORTING_POPULATION: usize = 95;
-pub const TOWN_SUPPORTING_POPULATION: usize = 12;
 
 /// Newest-first bounded evidence list for upserted rows. The evidence count
 /// still records every observation; only the reference list is bounded, so a
@@ -277,8 +272,6 @@ pub struct Agent {
     pub flags: BTreeMap<String, i64>,
     pub notes: BTreeMap<String, String>,
     pub last_decision: Option<i64>,
-    #[serde(default)]
-    pub life: Life,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -292,40 +285,6 @@ pub struct BackgroundCharacter {
     pub mood: String,
     pub next_change: i64,
     pub seed: u64,
-    #[serde(default)]
-    pub life: Life,
-    #[serde(default)]
-    pub travel_until: i64,
-    #[serde(default)]
-    pub eating_until: i64,
-    #[serde(default)]
-    pub food_portions: u8,
-    #[serde(default)]
-    pub supplied_day: i64,
-    #[serde(default)]
-    pub memories: VecDeque<String>,
-}
-
-impl BackgroundCharacter {
-    fn in_town_center(&self) -> bool {
-        self.id
-            .strip_prefix("citizen-")
-            .and_then(|n| n.parse::<usize>().ok())
-            .is_some_and(|n| (1..=TOWN_SUPPORTING_POPULATION).contains(&n))
-    }
-
-    fn visible_in_town(&self, now: i64) -> bool {
-        self.in_town_center()
-            && (self.travel_until > now || matches!(self.location.as_str(), "park" | "bus_stop"))
-    }
-
-    fn remember(&mut self, now: i64, observation: &str) {
-        if self.memories.len() >= 12 {
-            self.memories.pop_front();
-        }
-        self.memories
-            .push_back(format!("Day {} {}: {observation}", day_of(now), clock(now)));
-    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -384,8 +343,6 @@ pub struct CafeState {
     pub fridge: String,
     pub tables: BTreeMap<String, String>,
     pub active_order: Option<CafeOrder>,
-    #[serde(default)]
-    pub queue: VecDeque<CafeOrder>,
 }
 
 impl Default for CafeState {
@@ -403,7 +360,6 @@ impl Default for CafeState {
             fridge: "closed".into(),
             tables,
             active_order: None,
-            queue: VecDeque::new(),
         }
     }
 }
@@ -552,8 +508,6 @@ pub struct World {
     pub minute: i64,
     pub speed: u32,
     pub paused: bool,
-    #[serde(default)]
-    pub stop_at: Option<i64>,
     pub rain_until: i64,
     pub last_rain_end: i64,
     pub rain_reason: String,
@@ -569,9 +523,6 @@ pub struct World {
     pub weather_source: String,
     #[serde(default)]
     pub weather_observed_at: i64,
-    /// Unix seconds, independent of the accelerated simulation clock.
-    #[serde(default)]
-    pub weather_live_until: i64,
     #[serde(default)]
     pub weather_code: i32,
     #[serde(default)]
@@ -631,12 +582,11 @@ fn agent(id: &str, name: &str, role: &str, title: &str, loc: &str, act: &str) ->
         flags: BTreeMap::new(),
         notes: BTreeMap::new(),
         last_decision: None,
-        life: Life::default(),
     }
 }
 
 fn background_characters(seed: u64) -> Vec<BackgroundCharacter> {
-    let mut residents: Vec<BackgroundCharacter> = [
+    [
         (
             "citizen-01",
             "Nora",
@@ -715,56 +665,9 @@ fn background_characters(seed: u64) -> Vec<BackgroundCharacter> {
             mood: if i % 3 == 0 { "busy" } else { "calm" }.into(),
             next_change: DAY_START + 10 + (i as i64 * 7),
             seed: seed.wrapping_add((i as u64 + 1) * 7919),
-            life: Life::default(),
-            travel_until: 0,
-            eating_until: 0,
-            food_portions: 3,
-            supplied_day: 1,
-            memories: VecDeque::new(),
         },
     )
-    .collect();
-    let names = [
-        "Aisha", "Ben", "Chloe", "Dev", "Elena", "Farid", "Grace", "Hana", "Ivan", "Jia", "Kai",
-        "Leah", "Mateo", "Nadia", "Omar", "Priya", "Quinn", "Rosa", "Siti", "Tariq",
-    ];
-    let surnames = ["Tan", "Lim", "Lee", "Chen", "Kumar"];
-    let jobs = [
-        "Teacher",
-        "Courier",
-        "Nurse",
-        "Mechanic",
-        "Designer",
-        "Student",
-        "Shopkeeper",
-        "Gardener",
-    ];
-    for i in residents.len()..SUPPORTING_POPULATION {
-        residents.push(BackgroundCharacter {
-            id: format!("citizen-{:02}", i + 1),
-            name: format!("{} {}", names[i % names.len()], surnames[i / names.len()]),
-            occupation: jobs[i % jobs.len()].into(),
-            location: "away".into(),
-            target: "away".into(),
-            activity: "At home in the surrounding neighbourhood".into(),
-            mood: "calm".into(),
-            next_change: DAY_START,
-            seed: seed.wrapping_add((i as u64 + 1) * 7919),
-            life: Life::default(),
-            travel_until: 0,
-            eating_until: 0,
-            food_portions: 3,
-            supplied_day: 1,
-            memories: VecDeque::new(),
-        });
-    }
-    for (i, resident) in residents.iter_mut().enumerate() {
-        resident.location = "away".into();
-        resident.target = "away".into();
-        resident.life.hunger += (i % 12) as f64;
-        resident.activity = "At home in the surrounding neighbourhood".into();
-    }
-    residents
+    .collect()
 }
 
 fn traffic_actors(seed: u64) -> Vec<TrafficActor> {
@@ -852,13 +755,8 @@ impl World {
                 a.mood = "neutral".into();
             }
         }
-        for person in background_characters(self.world_seed) {
-            if !self.background.iter().any(|p| p.id == person.id) {
-                self.background.push(person);
-            }
-        }
-        for key in ["cafe_meals", "home_meals", "dorm_meals"] {
-            self.stock.entry(key.into()).or_insert(12);
+        if self.background.is_empty() {
+            self.background = background_characters(self.world_seed);
         }
         if self.traffic.is_empty() {
             self.traffic = traffic_actors(self.world_seed);
@@ -894,7 +792,6 @@ impl World {
             minute: DAY_START,
             speed: 1,
             paused: false,
-            stop_at: None,
             rain_until: 0,
             last_rain_end: -10_000,
             rain_reason: String::new(),
@@ -904,7 +801,6 @@ impl World {
             weather_changed_at: DAY_START,
             weather_source: "seeded-fallback".into(),
             weather_observed_at: 0,
-            weather_live_until: 0,
             weather_code: 0,
             world_seed: 0x4c455353_56494c4c_u64 ^ generation as u64,
             stock,
@@ -1028,46 +924,6 @@ impl Sim {
         a.activity_kind = kind.into();
         a.station = station.into();
         a.pose = pose.into();
-        if loc == "cafe" && pose == "seat" && station.starts_with("table") {
-            let assigned = self
-                .w
-                .cafe
-                .tables
-                .iter()
-                .find(|(_, who)| who.as_str() == id)
-                .map(|(t, _)| t.clone())
-                .or_else(|| {
-                    self.w
-                        .cafe
-                        .tables
-                        .get(station)
-                        .filter(|who| who.as_str() == "free")
-                        .map(|_| station.to_string())
-                })
-                .or_else(|| {
-                    self.w
-                        .cafe
-                        .tables
-                        .iter()
-                        .find(|(_, who)| who.as_str() == "free")
-                        .map(|(t, _)| t.clone())
-                });
-            if let Some(table) = assigned {
-                self.w.cafe.tables.insert(table.clone(), id.into());
-                self.w.agents[k].station = table;
-            } else {
-                self.w.agents[k].activity = "Waiting for a free table".into();
-                self.w.agents[k].activity_kind = "waiting".into();
-                self.w.agents[k].station = "queue".into();
-                self.w.agents[k].pose = "idle".into();
-            }
-        } else if self.w.agents[k].life.meal.is_none() {
-            for occupant in self.w.cafe.tables.values_mut() {
-                if occupant == id {
-                    *occupant = "free".into();
-                }
-            }
-        }
     }
     fn bubble(&mut self, id: &str, kind: &str, text: &str) {
         let k = self.ai(id);
@@ -2440,21 +2296,6 @@ impl Sim {
         let bus_due = next_bus_start(now, 6).is_some();
         let mut changes = Vec::new();
         for k in 0..self.w.agents.len() {
-            let id = self.w.agents[k].id.clone();
-            let until = self.flag(&id, "drink_until");
-            if until > 0 && now >= until && self.w.agents[k].carrying.as_deref() == Some("coffee") {
-                self.w.agents[k].carrying = None;
-                self.set_flag(&id, "drink_until", 0);
-                self.w.agents[k].life.hunger = (self.w.agents[k].life.hunger - 5.0).max(0.0);
-                let place = self.at(&id);
-                self.event(
-                    &id,
-                    "drink.consumed",
-                    &place,
-                    "Finished the received drink after 30 minutes; hunger reduced by 5.",
-                )
-                .await;
-            }
             let a = &self.w.agents[k];
             let nearby: Vec<String> = self
                 .w
@@ -2612,11 +2453,6 @@ impl Sim {
         if from == to {
             return;
         }
-        for occupant in self.w.cafe.tables.values_mut() {
-            if occupant == id {
-                *occupant = "free".into();
-            }
-        }
         let now = self.now();
         let a = &mut self.w.agents[k];
         a.travel = Some(Travel {
@@ -2662,7 +2498,6 @@ impl Sim {
     // ---------- lifecycle ----------
 
     pub async fn seed(&mut self) {
-        self.supply_meals().await;
         for (scope, members, _) in SCOPES {
             for m in *members {
                 let sql = format!(
@@ -2743,7 +2578,6 @@ impl Sim {
     }
 
     pub async fn persist(&mut self) {
-        let revision = self.next("world_snapshot");
         // Persist only the newest feed items; the full history already lives in LessDB tables.
         let mut world = serde_json::to_value(&self.w).unwrap_or_default();
         if let Some(feed) = world.get_mut("feed").and_then(|f| f.as_array_mut()) {
@@ -2752,37 +2586,6 @@ impl Sim {
             feed.drain(..cut);
         }
         let json = world.to_string();
-        // Distinct keys avoid replacement-order loss when the engine merges parts.
-        let key = format!("world:{revision:020}");
-        self.store
-            .run(
-                self.now(),
-                "world",
-                "versioned world checkpoint",
-                &format!(
-                    "INSERT INTO lv_kv VALUES ({}, {}, {})",
-                    q(&key),
-                    q(&json),
-                    self.now()
-                ),
-            )
-            .await
-            .expect("persist versioned world checkpoint");
-        if revision > 64 {
-            let oldest = format!("world:{:020}", revision - 63);
-            self.store
-                .run(
-                    self.now(),
-                    "world",
-                    "bound world checkpoints",
-                    &format!(
-                        "DELETE FROM lv_kv WHERE k LIKE 'world:%' AND k < {}",
-                        q(&oldest)
-                    ),
-                )
-                .await
-                .expect("retain newest world checkpoints");
-        }
         let sql = format!(
             "INSERT INTO lv_kv VALUES ('world', {}, {})",
             q(&json),
@@ -2793,7 +2596,7 @@ impl Sim {
         let mut values = Vec::new();
         for a in &agents {
             let st =
-                json!({"travel": a.travel, "flags": a.flags, "carrying": a.carrying, "activity_kind": a.activity_kind, "station": a.station, "pose": a.pose, "life": a.life}).to_string();
+                json!({"travel": a.travel, "flags": a.flags, "carrying": a.carrying, "activity_kind": a.activity_kind, "station": a.station, "pose": a.pose}).to_string();
             values.push(format!(
                 "({}, {}, {}, {}, {})",
                 q(&a.id),
@@ -2811,46 +2614,24 @@ impl Sim {
     pub async fn advance(&mut self) {
         self.w.minute += 1;
         let md = self.md();
-        self.update_cafe_state();
-        self.arrivals().await;
-        self.tick_life().await;
-        if md == DAY_END {
+        if md >= DAY_END {
             self.night().await;
-        }
-        // Live precipitation and rain expiry also advance outside business hours.
-        self.weather().await;
-        if !(DAY_START..DAY_END).contains(&md) {
-            self.tick_background();
-            self.tick_traffic_lights();
-            self.tick_traffic();
-            self.update_presence().await;
-            if self.now() % 10 == 0 {
-                self.persist().await;
-            }
             return;
         }
+        self.update_cafe_state();
         if md == DAY_START {
             self.morning().await;
         }
+        self.weather().await;
         self.explore_novelty().await;
+        self.arrivals().await;
         self.buses().await;
         self.run_plans().await;
-        if !self.life_busy("ama") && md < 1290 {
-            self.ama().await;
-        }
-        if !self.life_busy("sam") && md < 1290 {
-            self.sam().await;
-        }
-        if !self.life_busy("lin") && md < 1290 {
-            self.lin().await;
-        }
-        if !self.life_busy("maya") && md < 1290 {
-            self.maya().await;
-        }
-        if !self.life_busy("bo") && md < 1290 {
-            self.bo().await;
-        }
-        self.tick_orders().await;
+        self.ama().await;
+        self.sam().await;
+        self.lin().await;
+        self.maya().await;
+        self.bo().await;
         self.tick_background();
         self.tick_traffic_lights();
         self.tick_traffic();
@@ -2915,16 +2696,31 @@ impl Sim {
 
     async fn night(&mut self) {
         let day = day_of(self.now());
-        for a in &mut self.w.agents {
+        self.w.minute = day * DAY + DAY_START - 1;
+        for a in self.w.agents.iter_mut() {
+            a.travel = None;
             a.bubble = None;
+            a.carrying = None;
+            a.presence = Default::default();
             a.flags.remove("await_bus");
+            a.location = match a.id.as_str() {
+                "maya" => "cafe",
+                "sam" | "ama" => "home",
+                _ => "away",
+            }
+            .into();
+            a.activity = "Asleep".into();
+        }
+        for id in ["maya", "sam", "lin", "ama", "bo"] {
+            self.set_activity(id, "Asleep");
         }
         self.w.plans.clear();
+        self.w.rain_until = 0;
         self.feed(
             "world",
             "world",
             &format!("Night falls on Day {day}"),
-            "The clock continues minute by minute; residents recover while asleep. Stored memories persist in LessDB.",
+            "22:00 → 06:30 skipped while everyone sleeps. Stored memories persist in LessDB.",
             vec![],
             "",
         );
@@ -2945,7 +2741,6 @@ impl Sim {
     }
 
     async fn morning(&mut self) {
-        self.supply_meals().await;
         let day = day_of(self.now());
         if day > 1 {
             // Breakfast uses eggs; restocked fridges last a couple of days.
@@ -3016,24 +2811,9 @@ impl Sim {
     }
 
     async fn weather(&mut self) {
-        let unix_now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let live_enabled = std::env::var("LESSVILLE_LIVE_WEATHER").ok().as_deref() == Some("1");
-        self.weather_at(unix_now, live_enabled).await;
-    }
-
-    async fn weather_at(&mut self, unix_now: i64, live_enabled: bool) {
         let now = self.now();
         let md = self.md();
-        let live = live_enabled && self.w.weather_live_until > unix_now;
-        let fallback =
-            !live && (self.w.weather_live_until > 0 || self.w.weather_source == "open-meteo-free");
-        let scheduled = (DAY_START..DAY_END).contains(&md)
-            && (md % 180 == 0 || (day_of(now) == 1 && md == 810))
-            && self.w.weather_changed_at != now;
-        if !live && (fallback || scheduled) {
+        if (md % 180 == 0 || (day_of(now) == 1 && md == 810)) && self.w.weather_changed_at != now {
             let bucket = md / 180;
             let roll = seeded_roll(self.w.world_seed, day_of(now), bucket) % 100;
             let (kind, temp, wind) = if day_of(now) == 1 && md == 810 {
@@ -3051,13 +2831,6 @@ impl Sim {
             self.w.temperature_c = temp;
             self.w.wind_kmh = wind;
             self.w.weather_changed_at = now;
-            self.w.weather_source = "seeded-fallback".into();
-            self.w.weather_code = -1; // No WMO observation backs the seeded state.
-            self.w.weather_observed_at = 0;
-            self.w.weather_live_until = 0;
-            if kind != "rain" {
-                self.end_rain();
-            }
             let detail = format!(
                 "{}°C · wind {} km/h · seeded world roll {}",
                 temp, wind, roll
@@ -3082,14 +2855,9 @@ impl Sim {
                     .await;
             }
         }
-        if live && matches!(self.w.weather_kind.as_str(), "rain" | "storm") {
-            // A fresh observation lasts until its wall-clock freshness deadline,
-            // rather than expiring after 45 accelerated simulation minutes.
-            self.w.rain_until = now + 45;
-        } else if !live && self.w.rain_until > 0 && now >= self.w.rain_until {
+        if self.w.rain_until > 0 && now >= self.w.rain_until {
             self.w.rain_until = 0;
             self.w.last_rain_end = now;
-            self.w.rain_reason.clear();
             self.w.weather_kind = "wet_after_rain".into();
             self.event("world", "weather.clear", "", "Rain stopped")
                 .await;
@@ -3114,94 +2882,35 @@ impl Sim {
 
     fn tick_background(&mut self) {
         let now = self.now();
-        let md = self.md();
-        let day = day_of(now);
-        let wet = self.w.rain_until > now;
-        let weekend = (day - 1) % 7 >= 5;
-        let workplaces = [
-            "school", "grocery", "office", "office", "office", "school", "grocery", "park",
+        let wet = self.w.rain_until > now || self.w.last_rain_end >= now - 180;
+        let routes: [&[&str]; 4] = [
+            &["home", "cafe", "office", "home"],
+            &["grocery", "bus_stop", "office", "grocery"],
+            &["home", "park", "cafe", "home"],
+            &["office", "grocery", "home", "office"],
         ];
         for (index, person) in self.w.background.iter_mut().enumerate() {
-            let asleep = person.location == "away" && (md < DAY_START || md >= DAY_END);
-            person.life.minute(asleep);
-            if day > person.supplied_day && md >= DAY_START {
-                person.food_portions = 3;
-                person.supplied_day = day;
-                person.remember(
-                    now,
-                    "Received three daily packed portions from the external household supply",
-                );
-            }
-            if person.travel_until > 0 {
-                if now < person.travel_until {
-                    continue;
-                }
+            if now >= person.next_change {
+                let route = routes[index % routes.len()];
                 person.location = person.target.clone();
-                person.travel_until = 0;
-                person.remember(now, &format!("Arrived at {}", person.location));
-            }
-            if person.eating_until > 0 {
-                if now < person.eating_until {
-                    continue;
+                let step = (seeded_roll(person.seed, day_of(now), now / 18) as usize) % route.len();
+                person.target = route[step].into();
+                person.next_change =
+                    now + 18 + (seeded_roll(person.seed, day_of(now), now / 7) % 18) as i64;
+                person.activity = match person.target.as_str() {
+                    "cafe" => "Walking to coffee",
+                    "office" => "Heading to work",
+                    "grocery" => "Shopping for supplies",
+                    "park" => "Taking a short walk",
+                    "bus_stop" => "Catching the bus",
+                    _ => "Returning home",
                 }
-                person.life.hunger = (person.life.hunger - 55.0).max(0.0);
-                person.life.meals_completed += 1;
-                person.eating_until = 0;
-                person.remember(now, "Finished a packed meal after 15 minutes");
+                .into();
             }
-            if asleep {
-                person.activity = "Asleep at home".into();
-                continue;
-            }
-            if person.life.hunger >= 60.0 && person.food_portions > 0 {
-                person.food_portions -= 1;
-                person.eating_until = now + 15;
-                person.activity = "Eating a packed meal".into();
-                person.remember(now, "Opened one packed portion; eating started");
-                continue;
-            }
-            let shift = (index % TOWN_SUPPORTING_POPULATION) as i64 * 3;
-            let work = workplaces[index % workplaces.len()];
-            let target = if md < 450 + shift || md >= 1200 + shift {
-                "away"
-            } else if md < 1020 + shift && !weekend {
-                work
-            } else if wet {
-                "grocery"
-            } else if md < 1140 + shift {
-                ["park", "gym", "trail", "grocery"][index % 4]
-            } else {
-                "grocery"
-            };
-            if person.location != target {
-                person.target = target.into();
-                person.travel_until = now + 10 + (index % 6) as i64;
-                person.next_change = person.travel_until;
-                person.activity = format!("Walking to {}", place_name(target));
-                person.mood = if wet { "sheltering" } else { "calm" }.into();
-            } else {
-                person.activity = if target == work && !weekend {
-                    format!("Working as {}", person.occupation)
-                } else if target == "park" {
-                    "Relaxing in the park".into()
-                } else if target == "gym" {
-                    "Exercising at the gym".into()
-                } else if target == "trail" {
-                    "Walking the reservoir trail".into()
-                } else if target == "grocery" {
-                    "Shopping for household supplies".into()
-                } else {
-                    "Resting at home".into()
-                };
-                if target == work && !weekend {
-                    person.life.practice_minutes += 1;
-                    if person.life.practice_minutes >= 60 {
-                        person.life.practice_minutes = 0;
-                        person.life.practice_sessions =
-                            person.life.practice_sessions.saturating_add(1);
-                        person.remember(now, "Completed an hour of work or study practice");
-                    }
-                }
+            if wet && matches!(person.target.as_str(), "park" | "bus_stop") {
+                person.mood = "weather-aware".into();
+            } else if person.mood == "weather-aware" {
+                person.mood = "calm".into();
             }
         }
     }
@@ -3257,7 +2966,6 @@ impl Sim {
                 other.id != actor.id
                     && other.lane == actor.lane
                     && other.direction == actor.direction
-                    && (other.position - actor.position) * sign > 0.0
                     && (other.position - next).abs() < 7.0
             });
             if blocked {
@@ -3285,7 +2993,6 @@ impl Sim {
         wind_kmh: i32,
         observed_at: i64,
         source: &str,
-        refresh_secs: u64,
     ) {
         let kind = weather_kind_from_code(code);
         let changed = self.w.weather_kind != kind
@@ -3298,15 +3005,10 @@ impl Sim {
         self.w.wind_kmh = wind_kmh;
         self.w.weather_source = source.into();
         self.w.weather_observed_at = observed_at;
-        // Allow one missed poll, then visibly return to deterministic fallback.
-        let lifetime = refresh_secs.saturating_mul(2).min(i64::MAX as u64) as i64;
-        self.w.weather_live_until = observed_at.saturating_add(lifetime);
         self.w.weather_changed_at = self.now();
-        if matches!(kind, "rain" | "storm") {
+        if matches!(kind, "rain" | "showers" | "snow") {
             self.w.rain_until = self.now() + 45;
             self.w.rain_reason = format!("Live weather observation from {source}");
-        } else {
-            self.end_rain();
         }
         if changed {
             let detail = format!(
@@ -3322,14 +3024,6 @@ impl Sim {
                 "",
             );
         }
-    }
-
-    fn end_rain(&mut self) {
-        if self.w.rain_until > 0 {
-            self.w.last_rain_end = self.now();
-        }
-        self.w.rain_until = 0;
-        self.w.rain_reason.clear();
     }
 
     pub async fn start_rain(&mut self, minutes: i64, reason: &str) {
@@ -3452,23 +3146,16 @@ impl Sim {
 
     async fn run_plans(&mut self) {
         let now = self.now();
-        let busy: BTreeSet<String> = self
-            .w
-            .agents
-            .iter()
-            .filter(|a| a.life.meal.is_some() || a.life.conversation.is_some())
-            .map(|a| a.id.clone())
-            .collect();
         let due: Vec<Plan> = self
             .w
             .plans
             .iter()
-            .filter(|p| p.at <= now && !p.action.starts_with("ride") && !busy.contains(&p.agent))
+            .filter(|p| p.at <= now && !p.action.starts_with("ride"))
             .cloned()
             .collect();
-        self.w.plans.retain(|p| {
-            !(p.at <= now && !p.action.starts_with("ride") && !busy.contains(&p.agent))
-        });
+        self.w
+            .plans
+            .retain(|p| !(p.at <= now && !p.action.starts_with("ride")));
         for p in due {
             if let Some(dest) = p.action.strip_prefix("go:") {
                 self.go(&p.agent, dest);
@@ -3494,15 +3181,9 @@ impl Sim {
     // ---------- shared interactions ----------
 
     fn staff_on_duty(&self) -> Option<&'static str> {
-        if self.at("bo") == "cafe"
-            && !self.life_busy("bo")
-            && self.w.agents[self.ai("bo")].activity_kind != "sleeping"
-        {
+        if self.at("bo") == "cafe" {
             Some("bo")
-        } else if self.at("maya") == "cafe"
-            && !self.life_busy("maya")
-            && self.w.agents[self.ai("maya")].activity_kind != "sleeping"
-        {
+        } else if self.at("maya") == "cafe" {
             Some("maya")
         } else {
             None
@@ -3533,7 +3214,7 @@ impl Sim {
     async fn order_transition(&mut self, order: &mut CafeOrder, status: &str, detail: &str) -> i64 {
         order.status = status.into();
         order.detail = detail.into();
-        order.completed_at = if matches!(status, "handed_off" | "declined" | "cancelled") {
+        order.completed_at = if matches!(status, "handed_off" | "declined") {
             Some(self.now())
         } else {
             None
@@ -3599,21 +3280,13 @@ impl Sim {
 
     async fn counter_order(&mut self, cust: &str, drink: &str, ingredient: &str) {
         self.update_cafe_state();
-        if self.at(cust) != "cafe"
-            || self.w.agents[self.ai(cust)].travel.is_some()
-            || self.life_busy(cust)
-            || self.w.cafe.lifecycle != "open"
-            || self.w.cafe.queue.iter().any(|o| o.customer == cust)
-            || self
-                .w
-                .cafe
-                .active_order
-                .as_ref()
-                .is_some_and(|o| o.customer == cust && o.status == "preparing")
-        {
+        if self.w.cafe.lifecycle != "open" {
+            self.say(cust, "The café is closed right now — I’ll come back later.")
+                .await;
             return;
         }
         let Some(staff) = self.staff_on_duty() else {
+            self.say(cust, "Nobody at the counter yet…").await;
             return;
         };
         let cname = self.name(cust);
@@ -3625,38 +3298,215 @@ impl Sim {
             )
             .await;
         self.audit_hidden(staff, cust, rows.len()).await;
-        let (drink, ingredient) = if let Some(r) = rows.first() {
+        let mut drink = drink.to_string();
+        if let Some(r) = rows.first() {
             let mid = i(r, "id");
+            let content = s(r, "content");
             self.decide(
                 staff,
                 "staff.greet_regular v1 (deterministic)",
                 &[format!("mem:{mid}")],
-                &format!("Prepare {cname}'s remembered usual"),
-                &s(r, "content"),
+                &format!("Start {cname}'s usual before they order"),
+                &format!("Shared memory #{mid} in cafe-regulars says: “{content}”"),
             )
             .await;
-            ("oat latte (less sweet)", "oat_milk")
+            self.say(
+                staff,
+                &format!("Morning {cname}! Your usual's already on — oat latte, less sweet."),
+            )
+            .await;
+            drink = "oat latte (less sweet)".into();
         } else {
-            (drink, ingredient)
-        };
+            let article = if drink.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                "an"
+            } else {
+                "a"
+            };
+            self.say(cust, &format!("Could I get {article} {drink}, please?"))
+                .await;
+        }
+        let ctx = format!("order-d{}-{}-{}", day_of(self.now()), cust, self.now());
         let mut order = CafeOrder {
-            context_id: format!("order-d{}-{}-{}", day_of(self.now()), cust, self.now()),
+            context_id: ctx,
             customer: cust.into(),
             staff: staff.into(),
-            requested: drink.into(),
+            requested: drink.clone(),
             ingredient: ingredient.into(),
-            status: "queued".into(),
+            alternative: String::new(),
+            status: "requested".into(),
+            detail: "Order received at the counter.".into(),
             started_at: self.now(),
-            ..Default::default()
+            completed_at: None,
         };
-        self.order_transition(
-            &mut order,
-            "queued",
-            "Customer joined the counter queue; no ingredient consumed yet.",
-        )
-        .await;
-        self.w.cafe.queue.push_back(order);
-        self.set_activity(cust, "Waiting for a café order");
+        self.order_transition(&mut order, "requested", "Order received at the counter.")
+            .await;
+        let have = self.w.stock.get(ingredient).copied().unwrap_or(0);
+        if have > 0 {
+            self.order_transition(
+                &mut order,
+                "accepted",
+                "The requested ingredient is in stock.",
+            )
+            .await;
+            self.order_transition(
+                &mut order,
+                "preparing",
+                "Espresso and milk preparation started.",
+            )
+            .await;
+            self.object_transition(
+                staff,
+                ingredient,
+                "cafe:in_stock",
+                "cafe:in_preparation",
+                "cafe",
+                &order.context_id,
+                "The selected ingredient was reserved for this order.",
+            )
+            .await;
+            self.w.stock.insert(ingredient.into(), have - 1);
+            let k = self.ai(cust);
+            self.w.agents[k].carrying = Some("coffee".into());
+            self.event(staff, "serve", "cafe", &format!("Served {cname} a {drink}"))
+                .await;
+            self.order_transition(
+                &mut order,
+                "handed_off",
+                &format!("Handed {drink} to {cname}."),
+            )
+            .await;
+            self.object_transition(
+                cust,
+                ingredient,
+                "cafe:in_preparation",
+                "customer:carrying",
+                "cafe",
+                &order.context_id,
+                "The prepared drink was handed to the customer.",
+            )
+            .await;
+            self.w.cafe.active_order = Some(order);
+            self.set_activity(
+                cust,
+                &format!(
+                    "Enjoying {} {drink}",
+                    if drink.starts_with(['a', 'e', 'i', 'o', 'u']) {
+                        "an"
+                    } else {
+                        "a"
+                    }
+                ),
+            );
+            if ingredient == "oat_milk" {
+                self.check_stock(staff).await;
+            }
+        } else {
+            let item = ingredient.replace('_', " ");
+            self.say(staff, &format!("So sorry — we're out of {item} right now."))
+                .await;
+            order.alternative = "milk".into();
+            self.order_transition(
+                &mut order,
+                "alternative_offered",
+                "Offer a milk alternative; customer must accept it.",
+            )
+            .await;
+            if cust != "lin" && self.w.stock.get("milk").copied().unwrap_or(0) > 0 {
+                self.say(staff, "I can make that with milk instead, if you’d like.")
+                    .await;
+                self.order_transition(
+                    &mut order,
+                    "alternative_accepted",
+                    "Customer accepted the milk alternative.",
+                )
+                .await;
+                self.object_transition(
+                    staff,
+                    "milk",
+                    "cafe:in_stock",
+                    "cafe:in_preparation",
+                    "cafe",
+                    &order.context_id,
+                    "The accepted alternative was reserved for this order.",
+                )
+                .await;
+                let milk = self.w.stock.get("milk").copied().unwrap_or(0);
+                self.w.stock.insert("milk".into(), milk - 1);
+                let k = self.ai(cust);
+                self.w.agents[k].carrying = Some("coffee".into());
+                self.order_transition(
+                    &mut order,
+                    "preparing",
+                    "Preparing the accepted milk alternative.",
+                )
+                .await;
+                self.event(
+                    staff,
+                    "serve",
+                    "cafe",
+                    &format!("Served {cname} the accepted milk alternative"),
+                )
+                .await;
+                self.order_transition(
+                    &mut order,
+                    "handed_off",
+                    &format!("Handed the milk alternative to {cname}."),
+                )
+                .await;
+                self.object_transition(
+                    cust,
+                    "milk",
+                    "cafe:in_preparation",
+                    "customer:carrying",
+                    "cafe",
+                    &order.context_id,
+                    "The accepted alternative was handed to the customer.",
+                )
+                .await;
+            } else {
+                self.say(
+                    cust,
+                    "No safe alternative for me today — I’ll wait for oat milk.",
+                )
+                .await;
+                let declined_order_id = self
+                    .order_transition(
+                        &mut order,
+                        "declined",
+                        "Customer declined the alternative; no drink was handed over.",
+                    )
+                    .await;
+                self.competency_signal(
+                    &format!("competency-event:order:{declined_order_id}:contradiction"),
+                    staff,
+                    "social-service",
+                    "context-aware service",
+                    "contradiction",
+                    &[
+                        format!("order:{declined_order_id}"),
+                        format!("ctx:{}", order.context_id),
+                    ],
+                    "The preferred ingredient was unavailable and the offered alternative was declined; the prior service pattern receives a mixed-outcome challenge.",
+                    "cafe.service.v2",
+                )
+                .await;
+            }
+            self.w.cafe.active_order = Some(order);
+            let t = clock(self.now());
+            self.memory(
+                cust,
+                "temporal",
+                "private",
+                "cafe",
+                "cafe.oat_out",
+                "",
+                -1,
+                ("event", 0),
+                &format!("Less Café was out of {item} at {t}."),
+            )
+            .await;
+            self.check_stock(staff).await;
+        }
         if cust == "lin"
             && rows.is_empty()
             && self.flag("lin", "consented") == 0
@@ -3729,122 +3579,6 @@ impl Sim {
             )
             .await;
         }
-    }
-
-    async fn tick_orders(&mut self) {
-        let now = self.now();
-        if let Some(mut order) = self.w.cafe.active_order.take() {
-            if order.status == "preparing" {
-                let present = self.at(&order.customer) == "cafe"
-                    && self.at(&order.staff) == "cafe"
-                    && !self.life_busy(&order.customer)
-                    && !self.life_busy(&order.staff)
-                    && self.w.cafe.lifecycle == "open";
-                if !present {
-                    self.order_transition(&mut order, "cancelled", "Service interrupted; the reserved ingredient is discarded, no drink handed over.").await;
-                } else if now >= order.started_at + 3 {
-                    let k = self.ai(&order.customer);
-                    self.w.agents[k].carrying = Some("coffee".into());
-                    self.set_flag(
-                        &order.customer,
-                        "drink_until",
-                        now + crate::presence::DRINK_MINUTES,
-                    );
-                    self.order_transition(
-                        &mut order,
-                        "handed_off",
-                        "Preparation finished; the customer received the drink.",
-                    )
-                    .await;
-                    self.object_transition(
-                        &order.customer,
-                        &order.ingredient,
-                        "cafe:in_preparation",
-                        "customer:carrying",
-                        "cafe",
-                        &order.context_id,
-                        "Prepared drink handed to the present customer.",
-                    )
-                    .await;
-                    self.set_activity(&order.customer, &format!("Enjoying {}", order.requested));
-                    let count = self.flag(&order.staff, "successful_orders") + 1;
-                    self.set_flag(&order.staff, "successful_orders", count);
-                    self.w.agents[k].life.social_need =
-                        (self.w.agents[k].life.social_need - 3.0).max(0.0);
-                }
-            }
-            self.w.cafe.active_order = Some(order);
-        }
-        if self
-            .w
-            .cafe
-            .active_order
-            .as_ref()
-            .is_some_and(|o| o.status == "preparing")
-        {
-            return;
-        }
-        let Some(mut order) = self.w.cafe.queue.pop_front() else {
-            return;
-        };
-        if self.at(&order.customer) != "cafe"
-            || self.life_busy(&order.customer)
-            || self.w.cafe.lifecycle != "open"
-            || now - order.started_at > 20
-        {
-            self.order_transition(
-                &mut order,
-                "cancelled",
-                "Customer left, became busy, or service closed/timed out; no ingredient consumed.",
-            )
-            .await;
-            self.w.cafe.active_order = Some(order);
-            return;
-        }
-        let Some(staff) = self.staff_on_duty() else {
-            self.w.cafe.queue.push_front(order);
-            return;
-        };
-        order.staff = staff.into();
-        let mut have = self.w.stock.get(&order.ingredient).copied().unwrap_or(0);
-        if have <= 0
-            && order.customer != "lin"
-            && self.w.stock.get("milk").copied().unwrap_or(0) > 0
-        {
-            order.alternative = "milk".into();
-            self.order_transition(&mut order, "alternative_accepted", "Customer's policy accepts milk; Lin's dietary constraint never permits this substitution.").await;
-            order.ingredient = "milk".into();
-            have = self.w.stock["milk"];
-        }
-        if have <= 0 {
-            self.order_transition(
-                &mut order,
-                "declined",
-                "No suitable ingredient in stock; no drink and no stock decrement.",
-            )
-            .await;
-            self.check_stock(staff).await;
-        } else {
-            self.w.stock.insert(order.ingredient.clone(), have - 1);
-            order.started_at = now;
-            self.order_transition(
-                &mut order,
-                "preparing",
-                "Ingredient reserved once; preparation takes three simulated minutes.",
-            )
-            .await;
-            self.object_transition(
-                staff,
-                &order.ingredient,
-                "cafe:in_stock",
-                "cafe:in_preparation",
-                "cafe",
-                &order.context_id,
-                "One ingredient reserved for the active order.",
-            )
-            .await;
-        }
-        self.w.cafe.active_order = Some(order);
     }
 
     async fn check_stock(&mut self, staff: &str) {
@@ -4006,9 +3740,6 @@ impl Sim {
     }
 
     async fn on_arrive(&mut self, id: &str, loc: &str) {
-        if self.life_busy(id) || !(DAY_START..1290).contains(&self.md()) {
-            return;
-        }
         let md = self.md();
         let now = self.now();
         match (id, loc) {
@@ -4721,10 +4452,6 @@ impl Sim {
     pub async fn nudge(&mut self, kind: &str) -> Result<String, String> {
         let msg = match kind {
             "rain" => {
-                self.w.weather_source = "observer-nudge".into();
-                self.w.weather_code = -1;
-                self.w.weather_observed_at = 0;
-                self.w.weather_live_until = 0;
                 self.start_rain(45, "Observer nudge: a passing shower")
                     .await;
                 "Rain for 45 sim-minutes".to_string()
@@ -4835,23 +4562,19 @@ impl Sim {
     pub fn snapshot(&self, sql_log: Vec<crate::store::SqlLog>, statements: u64) -> Value {
         let now = self.now();
         let md = self.md();
-        // Keep overdue services visible within the same lookback used by buses().
-        let next_bus = (now - 60..=now + 60)
-            .filter(|m| next_bus_start(*m, 0).is_some())
-            .map(|m| bus_trip(m, self.w.bus_delays.get(&m).copied().unwrap_or(0), now))
-            .filter(|trip| trip.effective >= now)
-            .min_by_key(|trip| (trip.effective, trip.scheduled))
-            .map(|trip| {
-                json!({
-                    "id": trip.id,
-                    "route": trip.route,
-                    "direction": trip.direction,
-                    "scheduled": trip.scheduled,
-                    "effective": trip.effective,
-                    "delay": trip.effective - trip.scheduled,
-                    "phase": trip.phase,
-                })
-            });
+        let next_bus = next_bus_start(now, 60).map(|m| {
+            let delay = self.w.bus_delays.get(&m).copied().unwrap_or(0);
+            let trip = bus_trip(m, delay, now);
+            json!({
+                "id": trip.id,
+                "route": trip.route,
+                "direction": trip.direction,
+                "scheduled": trip.scheduled,
+                "effective": trip.effective,
+                "delay": delay,
+                "phase": trip.phase,
+            })
+        });
         let active_bus = self.w.bus_arrived.and_then(|(scheduled, at)| {
             let age = now - at;
             if (0..=4).contains(&age) {
@@ -4872,18 +4595,13 @@ impl Sim {
         });
         json!({
             "generation": self.w.generation,
-            "population": {"total": self.w.agents.len() + self.w.background.len(), "main": self.w.agents.len(), "supporting": self.w.background.len(),
-                "town_center": self.w.agents.len() + self.w.background.iter().filter(|b| b.in_town_center()).count(),
-                "surrounding": self.w.background.iter().filter(|b| !b.in_town_center()).count()},
             "clock": {
                 "minute": now, "day": day_of(now), "minute_of_day": md, "label": clock(now),
                 "tz": "Asia/Singapore (UTC+8)", "paused": self.w.paused, "speed": self.w.speed,
-                "run_until": self.w.stop_at,
                 "raining": self.w.rain_until > now, "rain_reason": self.w.rain_reason,
                 "weather": self.w.weather_kind, "temperature_c": self.w.temperature_c,
                 "wind_kmh": self.w.wind_kmh, "weather_code": self.w.weather_code,
                 "weather_source": self.w.weather_source, "weather_observed_at": self.w.weather_observed_at,
-                "weather_live_until": self.w.weather_live_until,
                 "weather_changed_at": self.w.weather_changed_at,
                 "day_start": DAY_START, "day_end": DAY_END,
             },
@@ -4893,16 +4611,13 @@ impl Sim {
                 "location": a.location, "place": place_name(&a.location), "activity": a.activity,
                 "activity_kind": a.activity_kind, "station": a.station, "pose": a.pose,
                 "travel": a.travel, "bubble": a.bubble, "carrying": a.carrying,
-                "presence": a.presence, "life": a.life,
+                "presence": a.presence,
                 "last_decision": a.last_decision,
             })).collect::<Vec<_>>(),
             "background": self.w.background.iter().map(|b| json!({
                 "id": b.id, "name": b.name, "occupation": b.occupation,
-                "district": if b.in_town_center() {"town_center"} else {"surrounding_neighborhoods"},
                 "location": b.location, "target": b.target, "activity": b.activity,
-                "mood": b.mood, "next_change": b.next_change, "life": b.life,
-                "travel_until": b.travel_until, "food_portions": b.food_portions, "memories": b.memories,
-                "visible": b.visible_in_town(now),
+                "mood": b.mood, "next_change": b.next_change,
             })).collect::<Vec<_>>(),
             "traffic": self.w.traffic.iter().map(|v| json!({
                 "id": v.id, "kind": v.kind, "route": v.route, "lane": v.lane,
@@ -4942,27 +4657,6 @@ impl Sim {
 /// but the client consumes these stable fields instead of parsing prose.
 fn activity_fields(id: &str, loc: &str, act: &str) -> (&'static str, &'static str, &'static str) {
     let a = act.to_lowercase();
-    if a == "asleep" {
-        return (
-            "sleeping",
-            if loc == "cafe" { "upstairs" } else { "bed" },
-            "sleep",
-        );
-    }
-    if a == "eating a meal" {
-        return (
-            "eating",
-            if loc == "cafe" { "table3" } else { "dining" },
-            "seat",
-        );
-    }
-    if a.starts_with("waiting for") {
-        return (
-            "waiting",
-            if loc == "cafe" { "queue" } else { "living" },
-            "idle",
-        );
-    }
     match loc {
         "office" if a.contains("stand-up") => ("meeting", "meeting", "talk"),
         "office" if a.contains("coffee") => ("meeting", "coffee", "talk"),
@@ -4982,7 +4676,7 @@ fn activity_fields(id: &str, loc: &str, act: &str) -> (&'static str, &'static st
             ("cooking", "kitchen", "cook")
         }
         "home" if a.contains("dinner") => ("cooking", "dining", "cook"),
-        "home" => ("resting", "living", "idle"),
+        "home" => ("sleeping", "living", "idle"),
         "grocery" if a.contains("buying") || a.contains("shopping") => {
             ("shopping", "aisle", "carry")
         }
@@ -4993,7 +4687,7 @@ fn activity_fields(id: &str, loc: &str, act: &str) -> (&'static str, &'static st
         "park" => ("walking", "fountain", "walk_side"),
         "bus_stop" => ("commuting", "shelter", "idle"),
         "transit" => ("commuting", "street", "walk_side"),
-        "away" => ("resting", "offmap", "idle"),
+        "away" => ("sleeping", "offmap", "idle"),
         _ => ("idle", "", "idle"),
     }
 }
@@ -5005,214 +4699,6 @@ mod world_tests {
     use super::{World, activity_fields, bus_trip, next_bus_start, novelty_choice, seeded_roll};
 
     #[test]
-    fn world_checkpoint_preserves_accumulated_life_values_exactly() {
-        let mut world = World::fresh(1);
-        world.paused = true;
-        world.minute = 585202;
-        for (index, life) in world
-            .agents
-            .iter_mut()
-            .map(|resident| &mut resident.life)
-            .chain(
-                world
-                    .background
-                    .iter_mut()
-                    .map(|resident| &mut resident.life),
-            )
-            .enumerate()
-        {
-            for minute in 0..(7 + index) {
-                life.minute(minute >= 7 && minute % 3 == 0);
-            }
-        }
-        assert_eq!(
-            world.agents[0].life.social_need.to_bits(),
-            15.350_000_000_000_005_f64.to_bits(),
-            "reproduce the captured checkpoint value"
-        );
-        let expected = serde_json::to_value(&world).unwrap();
-        for _ in 0..3 {
-            // Match persist's World -> Value -> JSON, then startup's JSON -> World.
-            let checkpoint = serde_json::to_value(&world).unwrap().to_string();
-            let restored: World = serde_json::from_str(&checkpoint).unwrap();
-            let lives = |world: &World| {
-                world
-                    .agents
-                    .iter()
-                    .map(|resident| &resident.life)
-                    .chain(world.background.iter().map(|resident| &resident.life))
-                    .map(|life| {
-                        [
-                            life.hunger.to_bits(),
-                            life.fatigue.to_bits(),
-                            life.social_need.to_bits(),
-                        ]
-                    })
-                    .collect::<Vec<_>>()
-            };
-            assert_eq!(lives(&restored), lives(&world));
-            assert_eq!(serde_json::to_value(&restored).unwrap(), expected);
-            world = restored;
-        }
-    }
-
-    #[tokio::test]
-    async fn weather_dry_observation_ends_seeded_rain() {
-        let (store, world, dir) = crate::scenarios::fixture().await;
-        let mut sim = super::Sim {
-            store,
-            w: world,
-            llm: None,
-        };
-        sim.w.minute = 590226;
-        sim.start_rain(45, "seeded world roll 14").await;
-        sim.apply_external_weather(45, 24, 3, 1794856308, "open-meteo-free", 3600)
-            .await;
-        let clock = sim.snapshot(vec![], 0)["clock"].clone();
-        assert_eq!(clock["weather"], "foggy");
-        assert_eq!(clock["raining"], false);
-        assert_eq!(sim.w.rain_until, 0);
-        assert_eq!(sim.w.last_rain_end, sim.now());
-        assert!(sim.w.rain_reason.is_empty());
-        sim.w.minute += 45;
-        sim.weather_at(1794856353, true).await;
-        assert_eq!(
-            sim.w.weather_kind, "foggy",
-            "old rain expiry cannot replace fog"
-        );
-        assert!(
-            !sim.snapshot(vec![], 0)["clock"]["raining"]
-                .as_bool()
-                .unwrap()
-        );
-        sim.w.minute += 30; // 22:21: the overnight path must preserve fresh dry weather.
-        sim.weather_at(1794856383, true).await;
-        assert_eq!(sim.w.weather_kind, "foggy");
-        assert_eq!(sim.w.rain_until, 0);
-        drop(sim);
-        std::fs::remove_dir_all(dir).expect("remove weather test data");
-    }
-
-    #[tokio::test]
-    async fn weather_live_precedence_and_expiry_use_wall_time() {
-        let (store, world, dir) = crate::scenarios::fixture().await;
-        let mut sim = super::Sim {
-            store,
-            w: world,
-            llm: None,
-        };
-        sim.w.minute = 809;
-        sim.apply_external_weather(45, 24, 3, 1000, "open-meteo-free", 900)
-            .await;
-        sim.w.minute = 810; // The seeded first-day shower must not override live fog.
-        sim.weather_at(2799, true).await;
-        assert_eq!(sim.w.weather_kind, "foggy");
-        assert_eq!(sim.w.temperature_c, 24);
-        assert_eq!(sim.w.wind_kmh, 3);
-        assert_eq!(sim.w.weather_code, 45);
-        assert_eq!(sim.w.weather_source, "open-meteo-free");
-        assert_eq!(sim.w.rain_until, 0);
-
-        sim.apply_external_weather(95, 25, 18, 2000, "open-meteo-free", 900)
-            .await;
-        sim.w.minute = 1325; // Far beyond 45 simulated minutes, including nighttime.
-        sim.weather_at(3799, true).await;
-        assert_eq!(sim.w.weather_kind, "storm");
-        assert!(
-            sim.snapshot(vec![], 0)["clock"]["raining"]
-                .as_bool()
-                .unwrap()
-        );
-        sim.w = serde_json::from_value(serde_json::to_value(&sim.w).unwrap()).unwrap();
-        assert_eq!(
-            sim.w.weather_live_until, 3800,
-            "expiry survives checkpoint restore"
-        );
-
-        // Choose a dry fallback bucket to prove stale live rain is actually ended.
-        sim.w.world_seed = (1..100)
-            .find(|seed| seeded_roll(*seed, 1, 7) % 100 >= 18)
-            .unwrap();
-        sim.weather_at(3800, true).await;
-        assert_eq!(sim.w.weather_source, "seeded-fallback");
-        assert_eq!(sim.w.weather_code, -1);
-        assert_eq!(sim.w.weather_observed_at, 0);
-        assert_eq!(sim.w.weather_live_until, 0);
-        assert_ne!(sim.w.weather_kind, "storm");
-        assert_eq!(sim.w.rain_until, 0);
-        assert!(sim.w.rain_reason.is_empty());
-        assert_eq!(sim.w.last_rain_end, 1325);
-        drop(sim);
-        std::fs::remove_dir_all(dir).expect("remove weather test data");
-    }
-
-    #[tokio::test]
-    async fn weather_disabled_live_and_legacy_restore_return_to_seeded_fallback() {
-        let (store, world, dir) = crate::scenarios::fixture().await;
-        let mut sim = super::Sim {
-            store,
-            w: world,
-            llm: None,
-        };
-        sim.w.minute = 809;
-        sim.apply_external_weather(45, 24, 3, 1000, "open-meteo-free", 900)
-            .await;
-        sim.w.minute = 810;
-        sim.weather_at(1001, false).await;
-        assert_eq!(
-            sim.w.weather_kind, "rain",
-            "disabled live retains the seeded first-day shower"
-        );
-        assert_eq!(sim.w.weather_source, "seeded-fallback");
-        assert_eq!(sim.w.weather_code, -1);
-        assert_eq!(sim.w.weather_observed_at, 0);
-        assert!(sim.w.rain_reason.contains("seeded world roll"));
-
-        sim.apply_external_weather(45, 24, 3, 1000, "open-meteo-free", 900)
-            .await;
-        let mut old_checkpoint = serde_json::to_value(&sim.w).unwrap();
-        old_checkpoint
-            .as_object_mut()
-            .unwrap()
-            .remove("weather_live_until");
-        sim.w = serde_json::from_value(old_checkpoint).unwrap();
-        sim.weather_at(1001, true).await;
-        assert_eq!(
-            sim.w.weather_source, "seeded-fallback",
-            "legacy state cannot claim unbounded live freshness"
-        );
-        assert_eq!(sim.w.weather_code, -1);
-        assert_eq!(sim.w.weather_observed_at, 0);
-        drop(sim);
-        std::fs::remove_dir_all(dir).expect("remove weather test data");
-    }
-
-    #[tokio::test]
-    async fn weather_observer_shower_stays_bounded_after_live_observation() {
-        let (store, world, dir) = crate::scenarios::fixture().await;
-        let mut sim = super::Sim {
-            store,
-            w: world,
-            llm: None,
-        };
-        sim.w.minute = 1000;
-        sim.apply_external_weather(45, 24, 3, 1000, "open-meteo-free", 900)
-            .await;
-        sim.nudge("rain").await.unwrap();
-        assert_eq!(sim.w.weather_source, "observer-nudge");
-        assert_eq!(sim.w.weather_code, -1);
-        assert_eq!(sim.w.weather_observed_at, 0);
-        assert_eq!(sim.w.weather_live_until, 0);
-        sim.w.minute = 1045;
-        sim.weather_at(1001, true).await;
-        assert_eq!(sim.w.weather_kind, "wet_after_rain");
-        assert_eq!(sim.w.rain_until, 0);
-        assert!(sim.w.rain_reason.is_empty());
-        drop(sim);
-        std::fs::remove_dir_all(dir).expect("remove weather test data");
-    }
-
-    #[test]
     fn timetable_has_named_delayed_trip() {
         let scheduled = next_bus_start(479, 60).expect("next trip");
         let trip = bus_trip(scheduled, 15, 480);
@@ -5220,40 +4706,6 @@ mod world_tests {
         assert_eq!(trip.id, "day1-0480-inbound");
         assert_eq!(trip.effective, 495);
         assert_eq!(trip.phase, "scheduled");
-    }
-
-    #[tokio::test]
-    async fn timetable_snapshot_keeps_pending_delayed_arrivals() {
-        let (store, world, dir) = crate::scenarios::fixture().await;
-        let mut sim = super::Sim {
-            store,
-            w: world,
-            llm: None,
-        };
-        for (now, delayed_start, delay, scheduled, effective) in [
-            (481, 480, 15, 480, 495),
-            (495, 480, 15, 480, 495),
-            (496, 480, 15, 500, 500),
-            (481, 480, 35, 500, 500),
-            (1261, 1260, 15, 1260, 1275),
-        ] {
-            sim.w.minute = now;
-            sim.w.bus_delays.clear();
-            sim.w.bus_delays.insert(delayed_start, delay);
-            let snapshot = sim.snapshot(vec![], 0);
-            let next = &snapshot["bus"]["next"];
-            assert_eq!(next["scheduled"], scheduled, "next trip at minute {now}");
-            assert_eq!(next["effective"], effective);
-            assert_eq!(next["delay"], effective - scheduled);
-            assert_eq!(
-                next["id"],
-                bus_trip(scheduled, effective - scheduled, now).id
-            );
-        }
-        sim.w.minute = 1300;
-        assert!(sim.snapshot(vec![], 0)["bus"]["next"].is_null());
-        drop(sim);
-        std::fs::remove_dir_all(dir).expect("remove timetable test data");
     }
 
     #[test]
@@ -5282,7 +4734,7 @@ mod world_tests {
             seeded_roll(world.world_seed, 1, 4),
             seeded_roll(world.world_seed, 2, 4)
         );
-        assert_eq!(world.background.len(), super::SUPPORTING_POPULATION);
+        assert_eq!(world.background.len(), 8);
         assert!(
             world
                 .background
@@ -5290,26 +4742,6 @@ mod world_tests {
                 .all(|person| !person.occupation.is_empty())
         );
         assert!(world.background.iter().all(|character| character.seed != 0));
-        assert_eq!(
-            world
-                .background
-                .iter()
-                .filter(|b| b.in_town_center())
-                .count(),
-            12
-        );
-        let mut regional = world.background[12].clone();
-        regional.location = "park".into();
-        regional.travel_until = 900;
-        assert!(
-            !regional.visible_in_town(800),
-            "regional journeys do not cross the town viewport"
-        );
-        let mut local = world.background[0].clone();
-        local.location = "office".into();
-        assert!(!local.visible_in_town(800), "indoor residents stay indoors");
-        local.travel_until = 900;
-        assert!(local.visible_in_town(800));
     }
 
     #[test]
@@ -5341,7 +4773,7 @@ mod world_tests {
         world.hydrate();
         assert_eq!(world.weather_kind, "clear");
         assert_eq!(world.temperature_c, 29);
-        assert_eq!(world.background.len(), super::SUPPORTING_POPULATION);
+        assert_eq!(world.background.len(), 8);
         assert_eq!(world.agents[0].occupation, "Owner");
         assert_eq!(world.agents[0].behaviour, "routine");
         assert_eq!(world.agents[0].mood, "neutral");

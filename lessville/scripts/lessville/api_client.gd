@@ -12,6 +12,7 @@ const POLL_SECONDS := 0.4
 var base_url := "http://127.0.0.1:8790"
 var online := false
 var last_state: Dictionary = {}
+var requests_enabled := true
 var polling := false
 var _poller: HTTPRequest
 var _poll_busy := false
@@ -51,6 +52,8 @@ func _resolve_base_url() -> String:
 
 
 func start_polling() -> void:
+	if not requests_enabled:
+		return
 	polling = true
 	_poll_timer = 0.0
 
@@ -98,6 +101,8 @@ func _mark_failure(message: String) -> void:
 
 ## One-shot GET/POST; result arrives through `reply(kind, ok, data)`.
 func call_api(kind: String, path: String, body: Variant = null) -> void:
+	if not requests_enabled:
+		return
 	var req := HTTPRequest.new()
 	req.timeout = 10.0
 	add_child(req)

@@ -487,6 +487,115 @@ class RepeatDetector:
         return ""
 
 
+# Run 20261116-2054 (ROOT-CAUSE-job1a-arc-follower.md): 'for i' inside the outer 'for i in agents.size()' and a
+# repair 'var a' shadowing the outer 'var a'.  GDScript 4 forbids re-declaring a name visible from an enclosing block.
+_DECL_RE = re.compile(r"^(var|const)\s+([A-Za-z_]\w*)")
+_FOR_RE = re.compile(r"^for\s+([A-Za-z_]\w*)\b")
+
+
+def _sig_params(sig: str) -> list:
+    i = sig.find("(")
+    if i < 0:
+        return []
+    depth, cur, parts = 0, "", []
+    for ch in sig[i + 1:]:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    return [m.group(0) for m in (re.match(r"[A-Za-z_]\w*", x.strip()) for x in parts) if m]
+
+
+def _scope_scan(code: str):
+    """Walk one function by indentation.  Returns (declarations [(line, kind, name)], errors [str])."""
+    lines = code.strip("\n").split("\n")
+    params = _sig_params(lines[0]) if lines else []
+    decls = [(1, "parameter", n) for n in params]
+    stack = [(1, {n: (1, "parameter") for n in params})]
+    errs, pending = [], None
+    for ln, raw in enumerate(lines[1:], start=2):
+        t = raw.strip()
+        if not t or t.startswith("#"):
+            continue
+        lead = raw[:len(raw) - len(raw.lstrip())]
+        ind = lead.count("\t") + lead.count(" ") // 4
+        while len(stack) > 1 and stack[-1][0] > ind:
+            stack.pop()
+        if ind > stack[-1][0]:
+            stack.append((ind, {}))
+            if pending:
+                stack[-1][1][pending[1]] = (pending[0], "for iterator")
+        pending = None
+        m, kind = _DECL_RE.match(t), None
+        if m:
+            kind, name = m.group(1), m.group(2)
+        else:
+            m = _FOR_RE.match(t)
+            if m:
+                kind, name = "for iterator", m.group(1)
+        if not kind:
+            continue
+        decls.append((ln, kind, name))
+        for _, names in reversed(stack):
+            if name in names:
+                l0, k0 = names[name]
+                errs.append(f"line {ln}: '{kind} {name}' re-declares '{name}' already declared at line {l0} ({k0}) in this or an "
+                            f"enclosing scope; GDScript forbids shadowing: use a new name")
+                break
+        if kind == "for iterator":
+            pending = (ln, name)
+        else:
+            stack[-1][1][name] = (ln, kind)
+    return decls, errs
+
+
+def scope_redeclarations(code: str) -> list:
+    """Precise messages for every local / loop variable that re-declares a name visible from an enclosing block."""
+    return _scope_scan(code)[1]
+
+
+def declared_names(code: str) -> list:
+    """Every name declared in the function (parameters first, then locals and loop variables), in order, unique."""
+    return list(dict.fromkeys(n for _, _, n in _scope_scan(code)[0]))
+
+
+# Run 20261117-1939: with thinking off the model reasoned in 88 comment lines (7053 chars against a 6000 cap).
+def _comment_line(l: str) -> bool:
+    return l.strip().startswith("#")
+
+
+def code_chars(code: str) -> int:
+    """Size of the code for the per-function cap: non-blank, non-comment lines (with their newline)."""
+    return sum(len(l) + 1 for l in code.split("\n") if l.strip() and not _comment_line(l))
+
+
+def strip_comment_runs(code: str, min_run: int = 3) -> str:
+    """Drop runs of >= min_run consecutive comment-only lines (think-aloud).  Comment-only lines carry no GDScript
+    semantics; functions holding a multi-line string are left untouched so no string content can be cut."""
+    if '"""' in code or "\'\'\'" in code:
+        return code
+    lines, out, run = code.split("\n"), [], []
+    for l in lines:
+        if _comment_line(l):
+            run.append(l)
+            continue
+        if len(run) < min_run:
+            out += run
+        run = []
+        out.append(l)
+    if len(run) < min_run:
+        out += run
+    return "\n".join(out)
+
+
 def whole_function_problem(code: str, target: str) -> str:
     """'' if `code` is exactly one complete top-level function named `target`, else why (a splice)."""
     lines = code.strip("\n").split("\n")
@@ -626,11 +735,17 @@ class GitGuard:
         self.git("reset", "--hard", sha)
         self.git("clean", "-fdq", "--", "scripts", "test", "tools", "config", "assets")
 
-    def commit(self, paths: list, message: str, author: str) -> str:
+    @staticmethod
+    def author_args(author: str | None) -> list[str]:
+        if not author:
+            return []
+        name, email = re.match(r"(.*) <(.*)>", author).groups()
+        return ["-c", f"user.name={name}", "-c", f"user.email={email}"]
+
+    def commit(self, paths: list, message: str, author: str | None) -> str:
         self.assert_loop_branch()
         self.git("add", "--", *paths)
-        name, email = re.match(r"(.*) <(.*)>", author).groups()
-        self.git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-q", "-m", message)
+        self.git(*self.author_args(author), "commit", "-q", "-m", message)
         return self.head()
 
 
@@ -662,11 +777,11 @@ def verify_import_md5(project: pathlib.Path) -> tuple[int, list]:
 def parse_suite(log: str) -> dict:
     """Map lessville-tests case lines to check ids suite.<slug>."""
     out = {}
-    for m in re.finditer(r"\[lessville-tests\] (PASS|FAIL): ([^\n—]+?)(?: — (.*))?$", log, re.M):
+    for m in re.finditer(r"\[lessville-tests\] (PASS|FAIL|XFAIL): ([^\n—]+?)(?: — (.*))?$", log, re.M):
         name = m.group(2).strip()
         if re.match(r"^\d+ (of|checks)", name):
             continue
-        out[slug(name)] = {"status": PASS if m.group(1) == "PASS" else FAIL, "detail": (m.group(3) or "").strip()[:400], "name": name}
+        out[slug(name)] = {"status": m.group(1).lower(), "detail": (m.group(3) or "").strip()[:400], "name": name}
     return out
 
 

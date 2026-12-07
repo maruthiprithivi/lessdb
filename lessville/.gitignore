@@ -1,9 +1,32 @@
 .godot/
 dist/
+/out/
 node_modules/
 .manus-logs/
-.local/
-backend/agentd/target/
-site/
-__pycache__/
+# --- injected at scaffold time (see gitignore.project in the template) ---
+/assets/**/*.png
+/assets/**/*.jpg
+/assets/**/*.jpeg
+/assets/**/*.webp
+/assets/**/*.gif
+/assets/**/*.bmp
+/assets/**/*.svg
+/assets/**/*.ico
+/assets/**/*.ogg
+/assets/**/*.wav
+/assets/**/*.mp3
+/assets/**/*.m4a
+/assets/**/*.mp4
+/assets/**/*.webm
+/assets/**/*.ttf
+/assets/**/*.otf
+/assets/**/*.woff
+/assets/**/*.woff2
+
+!site/**
+
+# Template fonts (subset WOFF2) restore from assets.lock.json like other media.
 deploy/cloudflare/wrangler.recovery.jsonc
+
+# Model tokenizer used to count thinking tokens when a stream has no usage (L-0052). Not committed (12 MB).
+tools/realism_loop/fixtures/qwen38-tokenizer.json
