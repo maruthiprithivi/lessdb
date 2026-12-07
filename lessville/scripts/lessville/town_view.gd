@@ -32,7 +32,7 @@ const HOTSPOTS := {
 const TAGS := {"home": Vector2(258, 18), "office": Vector2(845, 20), "cafe": Vector2(1360, 92),
 	"park": Vector2(825, 440), "bus_stop": Vector2(470, 598)}
 ## Street lamps, door lanterns and sconces are loaded from config/scene_lamps.json,
-## which is derived from town.png (tools/scene_lighting.py) — not a hand-drawn list.
+## which is derived from town.png (tools/art/derive_scene_lamps.py) — not a hand-drawn list.
 ## Tree-canopy regions (map pixels) that shear with the wind.
 const FOLIAGE := [
 	Rect2(0, 0, 170, 170), Rect2(360, 0, 230, 130), Rect2(1080, 0, 150, 150),
@@ -54,6 +54,9 @@ var _state_age := 0.0
 var _anim_t := 0.0
 var _tex := {}
 var _glass_tex: Texture2D
+## Gate-only: draw the sky/ambient grade without lamp halos or warm window
+## wash so the atmosphere check can diff local light effects against it.
+var _lighting_reference := false
 var _scene_lamps: Array[Dictionary] = []  # {pos: Vector2, kind: String}
 var _adj := {}
 var _rain_seed: Array[Vector2] = []
@@ -64,6 +67,11 @@ var _vis := {}
 var _bg_vis := {}
 var _last_t := -1.0
 var _last_tex := {}  # id -> last Texture2D that actually drew
+## Debug capture for the seat render checks: set to an agent id before a draw and
+## read captured_character after it. The real _draw_agent fills it with the texture
+## and rect it actually used for that agent; every _draw starts by clearing it.
+var capture_character := ""
+var captured_character: Dictionary = {}
 const WALK_SPEED := 190.0  # map px per real second at x1
 const FADE_RATE := 3.5
 const DOOR_PAUSE := 0.3
@@ -344,6 +352,10 @@ func set_state(s: Dictionary) -> void:
 func set_debug_anim(t: float) -> void:
 	debug_anim = t
 	_anim_t = t
+
+
+func set_lighting_reference(enabled: bool) -> void:
+	_lighting_reference = enabled
 
 
 func _wind_phase() -> float:
@@ -1423,6 +1435,7 @@ func _darkness(md: float) -> float:
 
 
 func _draw() -> void:
+	captured_character = {}
 	var s := _scale()
 	draw_texture_rect(_tex["town"], Rect2(Vector2.ZERO, Vector2(MAP_W, MAP_H) * s), false)
 	if state.is_empty():
@@ -1549,15 +1562,20 @@ func _draw_wind_flag(s: float, wind: float) -> void:
 	# Pole
 	draw_rect(Rect2(base + Vector2(-2, -72) * s, Vector2(4, 72) * s), Color("3a2a1a"), true)
 	# Cloth: flies east, ripples with the wind. This is the region the atmosphere check samples.
+	if is_zero_approx(flutter):
+		return # Edge-on cloth has no fill area.
 	var p0 := base + Vector2(2, -70) * s
 	var p1 := base + Vector2(2 + flutter, -58 + dip) * s
 	var p2 := base + Vector2(2 + flutter * 0.85, -40 + dip * 0.4) * s
 	var p3 := base + Vector2(2, -46) * s
 	draw_colored_polygon(PackedVector2Array([p0, p1, p2, p3]), Color("c4453a"))
+	# Keep the inset on the cloth's side of the pole as the flag folds.
+	var inset_limit := absf(flutter) * 0.85 * 0.9
+	var side := signf(flutter)
 	draw_colored_polygon(PackedVector2Array([
 		p0 + Vector2(0, 6) * s,
-		p1 + Vector2(-4, 4) * s,
-		p2 + Vector2(-2, -2) * s,
+		p1 + Vector2(-side * minf(4.0, inset_limit), 4) * s,
+		p2 + Vector2(-side * minf(2.0, inset_limit), -2) * s,
 		p3 + Vector2(0, 2) * s,
 	]), Color("f1e6cf"))
 
@@ -1611,7 +1629,7 @@ func _draw_atmosphere(s: float, atmo: Dictionary, c: Dictionary) -> void:
 			var y1 := (band.position.y + band.size.y * (float(i + 1) / float(steps_sky))) * s
 			draw_rect(Rect2(band.position.x * s, y0, band.size.x * s, maxf(1.0, y1 - y0)), col, true)
 	var lamp := float(atmo.get("lamp", 0.0))
-	if lamp > 0.08:
+	if lamp > 0.08 and not _lighting_reference:
 		for rec: Dictionary in _scene_lamps:
 			var sp: Vector2 = rec["pos"] * s
 			# Tight halos so a street lamp just south of the terrace cannot
@@ -1620,7 +1638,7 @@ func _draw_atmosphere(s: float, atmo: Dictionary, c: Dictionary) -> void:
 			for k in 4:
 				var a := (0.07 + k * 0.05) * lamp
 				draw_circle(sp, (base - k * 4.0) * s, Color(1.0, 0.85, 0.45, a))
-	else:
+	elif not _lighting_reference:
 		# Daylight: town.png bakes yellow glass into every lamp head, so the
 		# unlit fixture still reads as on. Overpaint the head with cool glass
 		# and draw no halo.
@@ -1640,7 +1658,7 @@ func _draw_atmosphere(s: float, atmo: Dictionary, c: Dictionary) -> void:
 				draw_rect(Rect2(sp + Vector2(-9.0, -8.0) * s, Vector2(18.0, 17.0) * s), cap, true)
 				draw_circle(sp, 9.0 * s, cap)
 	var win := float(atmo.get("window", 0.0))
-	if win > 0.08 and _glass_tex is Texture2D:
+	if win > 0.08 and _glass_tex is Texture2D and not _lighting_reference:
 		# Warm wash only on the actual glass pixels of the window art.
 		var dest := Rect2(Vector2.ZERO, Vector2(MAP_W, MAP_H) * s)
 		draw_texture_rect(_glass_tex, dest, false, Color(1.0, 0.82, 0.40, 0.28 * win))
@@ -1697,6 +1715,7 @@ func _draw_agent(a: Dictionary, pose: Dictionary, s: float) -> void:
 			key = side
 		elif _tex.has("%s_seat_0" % id):
 			key = "%s_seat_0" % id
+	var base_key := key
 	var pres: Dictionary = a.get("presence", {}) if a.get("presence") is Dictionary else {}
 	var hands := String(pres.get("hands", "free"))
 	key = _hands_key(id, key, hands, String(pres.get("item", "") if pres.get("item") != null else ""))
@@ -1722,6 +1741,16 @@ func _draw_agent(a: Dictionary, pose: Dictionary, s: float) -> void:
 		draw_arc(pos + Vector2(0, -2), sz.x * 0.36, 0, TAU, 32, ring_col, 3.0)
 	_draw_ellipse(pos, Vector2(sz.x * 0.26, sz.x * 0.09), Color(0, 0, 0, 0.32 * tint.a))
 	var flip: bool = bool(face["flip"]) and not (key.ends_with("_e") or key.ends_with("_w"))
+	if id == capture_character:
+		captured_character = {
+			"frame": key,
+			"texture": tex,
+			"rect": Rect2(pos + Vector2(-sz.x / 2, -sz.y), sz),
+			"layers": layers,
+			"base_frame": base_key,
+			"flip": flip,
+			"alpha": float(pose.get("alpha", 1.0)),
+		}
 	if flip:
 		draw_set_transform(pos, 0.0, Vector2(-1, 1))
 		draw_texture_rect(tex, Rect2(Vector2(-sz.x / 2, -sz.y), sz), false, tint)

@@ -5,6 +5,8 @@ const Api = preload("res://scripts/lessville/api_client.gd")
 const TownView = preload("res://scripts/lessville/town_view.gd")
 const InteriorView = preload("res://scripts/lessville/interior_view.gd")
 const K = preload("res://scripts/lessville/ui_kit.gd")
+const SecurityLabModel = preload("res://scripts/lessville/security_lab_model.gd")
+const SecurityLabPanel = preload("res://scripts/lessville/security_lab_panel.gd")
 const OpenSourceLicenses = preload("res://scripts/manus/open_source_licenses.gd")
 
 const VIEW := Vector2(1600, 900)
@@ -43,6 +45,7 @@ var roster_btns := {}
 var tab_btns := {}
 var content_scroll: ScrollContainer
 var content: VBoxContainer
+var security_panel: VBoxContainer
 var place_cards := {}
 var interior_layer: Control
 var toast_panel: PanelContainer
@@ -67,6 +70,7 @@ func _ready() -> void:
 	api.state_received.connect(_on_state)
 	api.connection_changed.connect(_on_connection)
 	api.reply.connect(_on_reply)
+	api.security_snapshot_received.connect(_on_security_snapshot)
 	_build_game()
 	_build_title()
 	api.call_api("boundaries", "/api/boundaries")
@@ -123,7 +127,8 @@ func _build_title() -> void:
 		"•  Story shows conversations and memories; LessDB live shows the exact SQL each agent ran.",
 		"•  Watch plans change as agents experience events and retrieve the right LessDB context.",
 		"•  Truth separates what LessDB guarantees from rules this app adds on top.",
-		"•  Keys: Esc pause/close · 1–4 switch panels.",
+		"•  Security observes the staging trust simulation. It has no scenario controls.",
+		"•  Keys: Esc pause/close · 1–5 switch panels.",
 	]:
 		how.add_child(K.label(line, 15, K.TEXT, true))
 	v.add_child(how)
@@ -408,7 +413,7 @@ func _build_right() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	v.add_child(tabs)
-	for tdef: Array in [["story", "Story"], ["mind", "Mind"], ["db", "LessDB live"], ["truth", "Truth"]]:
+	for tdef: Array in [["story", "Story"], ["mind", "Mind"], ["db", "LessDB live"], ["truth", "Truth"], ["security", "Security"]]:
 		var key: String = tdef[0]
 		var b := K.button(tdef[1], false, 14)
 		b.toggle_mode = true
@@ -573,6 +578,8 @@ func _set_tab(key: String) -> void:
 	tab = key
 	for k: String in tab_btns:
 		(tab_btns[k] as Button).set_pressed_no_signal(k == key)
+	if key != "security":
+		security_panel = null
 	match key:
 		"story":
 			_render_story()
@@ -584,7 +591,24 @@ func _set_tab(key: String) -> void:
 			_tables_timer = 0.0
 		"truth":
 			_render_truth()
+		"security":
+			_render_security()
 	content_scroll.scroll_vertical = 0
+	api.set_security_polling(key == "security")
+
+
+func _render_security() -> void:
+	if security_panel != null:
+		return
+	K.clear(content)
+	security_panel = SecurityLabPanel.new()
+	content.add_child(security_panel)
+	security_panel.show_model({"status": SecurityLabModel.CONNECTING})
+
+
+func _on_security_snapshot(security_state: Dictionary, tables: Dictionary) -> void:
+	if security_panel != null:
+		security_panel.show_model(SecurityLabModel.build(security_state, tables))
 
 
 func _toggle_pause() -> void:
@@ -610,7 +634,7 @@ func _process(delta: float) -> void:
 		_tables_timer -= delta
 		if _tables_timer <= 0.0:
 			_tables_timer = 3.0
-			api.call_api("tables", "/api/tables")
+			api.call_api("tables", Api.TABLES_PATH)
 
 
 func _on_reply(kind: String, ok: bool, data: Dictionary) -> void:
@@ -1296,3 +1320,5 @@ func _unhandled_input(event: InputEvent) -> void:
 				_set_tab("db")
 			KEY_4:
 				_set_tab("truth")
+			KEY_5:
+				_set_tab("security")

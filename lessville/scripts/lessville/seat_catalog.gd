@@ -1,6 +1,6 @@
 extends RefCounted
 ## Seat anchors, masks and furniture overlays. Source of truth: res://config/seats.json
-## Keep math in lockstep with tools/seatlib.py.
+## tools/export_seat_geometry.gd exports these resolved values for the seat render checks.
 
 const PATH := "res://config/seats.json"
 const SPRITE := Vector2(96, 112)
@@ -38,6 +38,13 @@ static func hip_offset(seat: Dictionary = {}) -> float:
 
 static func feet_from_hip(hip: Vector2, seat: Dictionary = {}) -> Vector2:
 	return hip + Vector2(0, hip_offset(seat))
+
+
+## Screen rect of the feet-anchored sprite at draw scale 1 (view pixels per map pixel).
+static func sprite_rect(seat: Dictionary = {}) -> Rect2:
+	var feet := feet_from_hip(hip_of(seat), seat)
+	var sz := SPRITE * draw_scale(seat)
+	return Rect2(feet - Vector2(sz.x * 0.5, sz.y), sz)
 
 
 static func hip_from_feet(feet: Vector2, seat: Dictionary = {}) -> Vector2:

@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 set -eu
 
-godot=${GODOT:-godot}
-case "$godot" in
-    /*) ;;
-    */*) godot=$PWD/$godot ;;
-esac
-if [ -n "${LESSVILLE_PYTHON:-}" ]; then
-    case "$LESSVILLE_PYTHON" in
-        /*) ;;
-        */*) LESSVILLE_PYTHON=$PWD/$LESSVILLE_PYTHON ;;
-    esac
-    export LESSVILLE_PYTHON
-fi
-if ! "${LESSVILLE_PYTHON:-/usr/bin/python3}" -c 'import PIL, numpy' >/dev/null 2>&1; then
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+source "$root/tools/gates/common.sh"
+init_gate "$root"
+if ! "$LESSVILLE_PYTHON" -c 'import PIL, numpy' >/dev/null 2>&1; then
     printf '%s\n' 'Godot check: Python cannot import Pillow (PIL) and NumPy; set LESSVILLE_PYTHON to a working interpreter with both installed.' >&2
     exit 1
 fi
-cd "$(dirname -- "$0")/.."
+
+"$LESSVILLE_PYTHON" tools/gates/check_asset_provenance.py
+"$LESSVILLE_PYTHON" tools/gates/test_asset_provenance.py
+
+# The gate always renders its own artifacts; drop selectors that could make an
+# inherited shell pick review copies or shadow/base frames instead.
+unset LESSVILLE_ATMOS_OUT LESSVILLE_ATMOS_DIR LESSVILLE_ATMOS_DAY LESSVILLE_ATMOS_ONLY \
+    LESSVILLE_ATMOS_ANIM LESSVILLE_ATMOS_TIMES LESSVILLE_ATMOS_LIGHTING_ONLY \
+    LESSVILLE_ATTIRE_OUT LESSVILLE_ATTIRE_DIR LESSVILLE_ATTIRE_ONLY LESSVILLE_ATTIRE_FORCE_BASE \
+    LESSVILLE_LIN_HAIR_RENDERS LESSVILLE_OUT LESSVILLE_SEAT_ONLY
 
 if [ -L .godot ]; then
     printf '%s\n' 'Refusing to clear a symlinked .godot cache' >&2
@@ -29,32 +29,21 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' HUP INT TERM
 export TMPDIR="$scratch"
 export XDG_CACHE_HOME="$scratch/cache" XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data"
-export LESSVILLE_CHECK_OFFLINE=1 LESSVILLE_CHECK_ARTIFACTS="$scratch" PYTHONDONTWRITEBYTECODE=1
+export LESSVILLE_CHECK_ARTIFACTS="$scratch"
 
 log=$scratch/godot.log
-escape=$(printf '\033')
-diagnostics="SCRIPT ERROR|Parse Error|(^|[[:space:]]|${escape}\[[0-9;]*m)ERROR([[:space:]:]|$|${escape}\[)"
-run_godot() {
-    local stage=$1 status=0
-    shift
-    "$godot" --headless --path . --no-header "$@" >"$log" 2>&1 || status=$?
-    if [ "$status" -ne 0 ] || grep -Eq "$diagnostics" "$log"; then
-        printf 'Godot check failed: %s (exit %d)\n' "$stage" "$status" >&2
-        cat "$log" >&2
-        exit 1
-    fi
-}
-
+stage_log=$log
 printf '%s\n' 'Godot check: clear imported textures and re-import'
-rm -rf -- .godot/imported
-find . -path './.git' -prune -o -name '*.ctex' \( -type f -o -type l \) -exec rm -f -- {} +
-run_godot 'clean import' --import --quit
+clean_import
 
 printf '%s\n' 'Godot check: parse scripts'
 find scripts -type f -name '*.gd' -print0 >"$scratch/scripts"
 while IFS= read -r -d '' script; do
     run_godot "$script" --check-only -s "res://$script"
 done <"$scratch/scripts"
+
+printf '%s\n' 'Godot check: render fresh seat, attire, atmosphere and Security Lab artifacts'
+GODOT="$godot" LESSVILLE_OUT="$scratch" tools/gates/render-checks.sh suite-captures
 
 printf '%s\n' 'Godot check: run test suite (offline)'
 run_godot 'test suite' res://test/test_suite.tscn
@@ -63,3 +52,9 @@ if ! grep -E '^\[lessville-tests\] PASS: [0-9]+ checks( \([0-9]+ expected failur
     cat "$log" >&2
     exit 1
 fi
+# Keep the evidence the run is judged on: all six strict xfails (two suite
+# cases and four office scorer lines), the render mutation proofs and the
+# aggregate summary.
+grep -E '^\[lessville-tests\] (XFAIL: |PASS: [0-9]+ checks)' "$log"
+grep -E '^XFAIL ' "$log" || true
+grep -E '^\[lessville-tests\] PASS: mutation: ' "$log" || true

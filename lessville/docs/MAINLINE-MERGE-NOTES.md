@@ -26,7 +26,7 @@ Run `tools/godot_check.sh` from the clone. `GODOT` overrides Godot and `LESSVILL
 
 The final offline gate exited 0: `[lessville-tests] PASS: 413 checks (6 expected failures)`. Clean import and script parsing passed. All 407 non-xfail checks passed, including crossing clearance, heading, navigation, arc length, follow gap, no-lock, six deterministic walker scenarios, attire, Lin hair, terrace layers, seat rendering, and the character check (159 sprites and 13 drawn figures, none off spec). Office scoring reported four xfails, seven hard passes, zero XPASS and zero unexpected failures.
 
-The main-scene fixture used no HTTP; the live-service probe was not run. Character renders and Lin hair crops used temporary gate artifacts under `.godot/`. Optional atmosphere, attire and Office review-frame checks were not run because their frames were absent; they can be supplied with `LESSVILLE_ATMOS_DIR`, `LESSVILLE_ATTIRE_DIR` and `LESSVILLE_OFFICE_DIR`.
+The main-scene fixture used no HTTP; the live-service probe was not run. Character renders and Lin hair crops used temporary gate artifacts under `.godot/`. In slice 1, the atmosphere, attire and Office review frames were absent. Slice 2 requires atmosphere and attire review frames; see [developer commands](DEV-COMMANDS.md).
 
 The dense comparison uses seed 7, 600 s of traffic plus 180 s settling, 23,400 ticks and 15 walkers. On parent `7509b11`: 21.13 s max visible wait, 722 body-overlap pair-ticks. After fixing the Python interpreter, the initial mainline gate measured 79.60 s and 545 pair-ticks. The long hold was a regression: the follow clearance check could stop a walker without identifying its blocker, leaving the give-way token on the follower instead of the walker stalled at the junction.
 
@@ -34,7 +34,7 @@ The final gate measured **14.40 s** max visible wait (0 unreached) and **572** b
 
 The 10 s visible-wait and zero-body-overlap assertions are strict expected failures for BL-0148. The painted single lanes at H, C–D–F and B–C lack room for a passing place; the owner decision is pending. These are known limitations, not passes. An unexpectedly passing assertion fails the suite. Reaching every final goal after settling remains a hard check.
 
-The separate realism-loop unit file ran 109 tests: 106 passed, two failed and one errored. These failures predate this pass and are not part of `tools/godot_check.sh`:
+Historical slice 1 result: the separate realism-loop unit file ran 109 tests: 106 passed, two failed and one errored. These failures predated slice 1 and were not part of `tools/godot_check.sh`. The unit file was retired with its orchestrator in [slice 3b](RETIRED-IN-SLICE3.md):
 
 - `test_wrong_corner_carry_fails_with_tick`: `AssertionError: 'agent L-path: tick 15' not found in ''` (the fixture's mutation no longer matches the walker).
 - `test_recorded_mangled_searches_locate_in_town_view`: `AssertionError: 'SEARCH matched 0 times (even ignoring quotes)' != 'quote-insensitive'` (the recorded search no longer matches).

@@ -7,6 +7,8 @@ const InteriorView = preload("res://scripts/lessville/interior_view.gd")
 const SeatCatalog = preload("res://scripts/lessville/seat_catalog.gd")
 const CrossingSim = preload("res://test/crossing_sim.gd")
 const Api = preload("res://scripts/lessville/api_client.gd")
+const SecurityModel = preload("res://scripts/lessville/security_lab_model.gd")
+const SECURITY_FIXTURE := "res://test/fixtures/security_state.json"
 const EXPECTED_FAILURES := 6
 const WALKER_LIMITATION := "BL-0148 H/C-D-F single-lane wait, pending owner decision; see docs/MAINLINE-MERGE-NOTES.md"
 
@@ -25,6 +27,8 @@ func _run() -> void:
 	_test_realism()
 	_test_seating()
 	await _test_main_scene()
+	_test_security_model_and_projection()
+	_test_security_observer_routes()
 	if OS.get_environment("LESSVILLE_CHECK_OFFLINE") == "1":
 		print("[lessville-tests] live service probe not run in offline check")
 	else:
@@ -35,6 +39,10 @@ func _run() -> void:
 	_test_crossing_overlap_and_progress()
 	_test_atmosphere()
 	_test_attire()
+	_test_mutation_seat_geometry()
+	_test_mutation_attire_layers()
+	_test_mutation_atmosphere_frame()
+	_test_security_render()
 	_test_terrace_visible()
 	_test_lin_profile_hair()
 	_test_terrace_sitter_layers()
@@ -259,12 +267,11 @@ func _test_seating() -> void:
 		var meta: Dictionary = spot[2] if spot.size() >= 3 and spot[2] is Dictionary else {}
 		var seat: Dictionary = meta.get("seat", {})
 		_check(not seat.is_empty() and SeatCatalog.hip_in_seat(SeatCatalog.hip_from_feet(spot[1], seat), seat), "office desk slot %d hip is on the chair" % i)
-	# Headless render check: hip-in-mask plus z-order probes. Fails the build on any violation.
+	# Rendered-crop check on the Godot-exported geometry and fresh captures.
 	var py := _python()
 	var script := ProjectSettings.globalize_path("res://tools/check_seat_render.py")
 	var out := []
-	var err := []
-	var code := OS.execute(py, PackedStringArray([script]), out, true, true)
+	var code := OS.execute(py, PackedStringArray([script, "--dir", _artifact_path("seats")]), out, true, true)
 	for line: String in out:
 		print(line)
 	_check(code == 0, "headless seat render check exits 0")
@@ -331,8 +338,109 @@ func _test_main_scene() -> void:
 	main._set_tab("truth")
 	var tt := _collect_text(main.content)
 	_check("Persistent rows" in tt and "Native tenant isolation" in tt, "Truth separates native/app/open")
+	_test_security_tab(main)
 	main.queue_free()
 	await get_tree().process_frame
+
+
+func _test_security_tab(main: Control) -> void:
+	var case := _begin_case("Security tab displays observer state")
+	var fixture: Variant = JSON.parse_string(FileAccess.get_file_as_string(SECURITY_FIXTURE))
+	if not fixture is Dictionary:
+		_expect(case, false, "Security Lab fixture loads")
+		_end_case(case)
+		return
+	var responses: Dictionary = fixture["fixture"]
+	(main.tab_btns["security"] as Button).pressed.emit()
+	if OS.get_environment("LESSVILLE_CHECK_OFFLINE") == "1":
+		_expect(case, "Backend not reachable" in _collect_text(main.content), "offline tab reports unreachable without fixture data")
+	main.api.security_snapshot_received.emit(fixture, responses["tables"])
+	var text := _collect_text(main.content)
+	_expect(case, "four kinds of not-knowing" in text and "Unknown unknown · current" in text, "header and active knowledge quadrant")
+	_expect(case, "Fixture actor A · Trust: 73" in text and "fixture:review" in text, "actor trust and visibility")
+	_expect(case, "Tick 8" in text and "danger:fixture" in text and "fixture:row-d" in text and "typed=lessdb-security-assessment/v1" in text, "threat path, evidence and typed assessment")
+	_expect(case, "content taint: ON" in text and "least privilege: OFF" in text, "both guardrail states")
+	_expect(case, "LessDB events: 27 · LessDB decisions: 13 · State rows: 16" in text and "Fixture boundary: application evidence only." in text, "actual counts and backend boundary")
+	_expect(case, "Which fixture check is missing?" in text and "fixture-proposal" in text and "Requires approval: true · Auto-apply: false" in text, "questions and approval-gated proposal")
+	_expect(case, "Literal <sample> & [b]not markup[/b]." in text and "not mutation controls" in text, "plain evidence text and observer boundary")
+	main.api.security_snapshot_received.emit(responses["empty"], responses["empty_tables"])
+	var empty := _collect_text(main.content)
+	_expect(case, "Waiting for the first scenario step" in empty and "No policy proposals yet" in empty and "LessDB events: 0" in empty, "valid empty state renders without stale values")
+	main.api.security_snapshot_received.emit(responses["error"], responses["tables"])
+	var offline := _collect_text(main.content)
+	_expect(case, "Backend not reachable" in offline and not ("LessDB events:" in offline or "Fixture actor A" in offline), "error clears scenario data rather than fabricating rows")
+	_end_case(case)
+
+
+func _test_security_model_and_projection() -> void:
+	var case := _begin_case("Security Lab view model and capture projection")
+	var fixture: Variant = JSON.parse_string(FileAccess.get_file_as_string(SECURITY_FIXTURE))
+	if not fixture is Dictionary:
+		_expect(case, false, "Security Lab fixture loads")
+		_end_case(case)
+		return
+	var responses: Dictionary = fixture["fixture"]
+	var view := SecurityModel.build(fixture, responses["tables"])
+	_expect(case, view.get("status") == SecurityModel.RUNNING and view.get("tick") == 8, "reads the endpoint response")
+	var events: Array = view.get("events", [])
+	_expect(case, events.map(func(event: Dictionary) -> Variant: return event["verdict_class"]) == ["danger", "blocked", "held", "held"], "events newest first with verdict colour classes")
+	_expect(case, view.get("counts") == {"events": 27, "decisions": 13, "state_rows": 16}, "persisted counts come from table totals, not scenario history length")
+	_expect(case, SecurityModel.build(fixture, {}).get("status") == SecurityModel.UNREACHABLE, "missing table data is not zero counts")
+	_expect(case, SecurityModel.build(responses["error"], responses["tables"]) == {"status": SecurityModel.UNREACHABLE}, "error has no scenario data")
+	var world := SecurityModel.world_from_response(fixture)
+	var projection := SecurityModel.projection(world)
+	_expect(case, projection == {
+		"tick": 8, "quadrant": "unknown-unknown", "trust": {"fixture-a": 73, "fixture-b": 41},
+		"open_questions": 1, "events": 4, "last_verdict": "danger:fixture",
+		"last_assessment_schema": "lessdb-security-assessment/v1", "policy_proposals": 1,
+		"last_policy_proposal": {"proposal_id": "fixture-proposal", "policy_version": "fixture-v2", "state": "Candidate", "requires_approval": true, "auto_apply": false},
+	}, "capture preserves legacy projection keys, counts, trust and proposal flags")
+	var empty := SecurityModel.projection(SecurityModel.world_from_response(responses["empty"]))
+	_expect(case, empty["events"] == 0 and empty["last_verdict"] == null and empty["last_policy_proposal"] == null, "empty projection has null last records")
+	var quadrants: Array = ["Known known", "Known unknown", "Unknown known", "Unknown unknown"]
+	for event: Dictionary in fixture["world"]["events"]:
+		var next: Dictionary = fixture.duplicate()
+		var next_world: Dictionary = world.duplicate()
+		next_world["quadrant"] = event["quadrant"]
+		next["world"] = next_world
+		var next_view := SecurityModel.build(next, responses["tables"])
+		var cards: Array = next_view.get("quadrants", [])
+		var active := cards.filter(func(card: Dictionary) -> bool: return card["active"])
+		var title: String = quadrants.pop_front()
+		_expect(case, cards.size() == 4 and active.size() == 1 and active[0]["title"] == title, "only %s is the active quadrant" % title)
+	var long_fixture: Dictionary = fixture.duplicate(true)
+	var history: Array = long_fixture["world"]["events"]
+	for i in 8:
+		history.push_front(history.front())
+	var direction_override := String.chr(0x202e)
+	history.back()["detail"] = "<sample> " + direction_override + "long ".repeat(100)
+	var recent: Array = SecurityModel.build(long_fixture, responses["tables"]).get("events", [])
+	_expect(case, recent.size() == 9, "only nine most recent decisions are shown")
+	var detail: String = recent[0]["detail"] if not recent.is_empty() else ""
+	_expect(case, detail.begins_with("<sample>") and not detail.contains(direction_override) and detail.ends_with("…") and detail.length() <= 241, "plain text strips direction overrides and clips long input")
+	_end_case(case)
+
+
+func _test_security_observer_routes() -> void:
+	var case := _begin_case("client sources have no Security Lab mutation endpoints")
+	var paths := _security_mutation_routes("res://scripts")
+	paths.append_array(_security_mutation_routes("res://autoload"))
+	_expect(case, paths.is_empty(), "unexpected Security Lab mutation path in: %s" % ", ".join(paths))
+	_end_case(case)
+
+
+func _security_mutation_routes(dir: String) -> PackedStringArray:
+	var matches := PackedStringArray()
+	for file: String in DirAccess.get_files_at(dir):
+		if file.get_extension() != "gd":
+			continue
+		var path := dir.path_join(file)
+		var source := FileAccess.get_file_as_string(path)
+		if source.contains("/api/security/step") or source.contains("/api/security/reset"):
+			matches.append(path)
+	for subdir: String in DirAccess.get_directories_at(dir):
+		matches.append_array(_security_mutation_routes(dir.path_join(subdir)))
+	return matches
 
 
 func _test_live_service() -> void:
@@ -958,21 +1066,14 @@ func _test_atmosphere() -> void:
 	_expect(case, float(Atmos.wind_kmh({"day": 2, "minute_of_day": 750, "minute": 2190})) > 0.0, "day 2 12:30 scheduled wind is > 0")
 	var dawn: Dictionary = Atmos.snapshot({"day": 2, "minute_of_day": 450, "minute": 1890, "label": "07:30", "paused": true})
 	_expect(case, String(dawn.get("phase")) == "dawn", "07:30 is dawn")
-	# Pixel check on the exact frames the gallery publishes, when they exist (G12).
-	var frames := OS.get_environment("LESSVILLE_ATMOS_DIR")
-	if frames.is_empty():
-		frames = ProjectSettings.globalize_path("res://out/gallery-step2-a3-frames")
-	if FileAccess.file_exists(frames + "/town-2200.png"):
-		var py := _python()
-		var script := ProjectSettings.globalize_path("res://tools/check_atmosphere.py")
-		var out := []
-		var err := []
-		var code := OS.execute(py, PackedStringArray([script, "--dir", frames]), out, true, true)
-		for line: String in out:
-			print(line)
-		_expect(case, code == 0, "atmosphere pixel check on review frames exits 0")
-	else:
-		print("[lessville-tests] atmosphere frames not at %s; pixel check skipped" % frames)
+	# Measure the gate's fresh clock, wind and lighting captures (G12).
+	var frames := _artifact_path("atmosphere")
+	var script := ProjectSettings.globalize_path("res://tools/check_atmosphere.py")
+	var out := []
+	var code := OS.execute(_python(), PackedStringArray([script, "--dir", frames]), out, true, true)
+	for line: String in out:
+		print(line)
+	_expect(case, code == 0, "atmosphere pixel check on review frames exits 0")
 	_end_case(case)
 
 
@@ -986,36 +1087,92 @@ func _test_attire() -> void:
 	_expect(case, not mdl.is_empty() and (mdl.get("cases", []) as Array).size() >= 8, "attire model loads with cases")
 	for c: Variant in mdl.get("cases", []):
 		var spec: Dictionary = c
-		var agent := {
-			"id": String(spec.get("character")),
-			"location": String(spec.get("location", "")),
-			"station": String(spec.get("station", "")),
-			"activity": String(spec.get("activity", "")),
-			"activity_kind": String(spec.get("activity_kind", "")),
-			"travel": spec.get("travel"),
-			"minute": int(spec.get("minute", 0)),
-		}
-		var clock := {"minute_of_day": int(spec.get("minute", 0)) % 1440, "minute": int(spec.get("minute", 0))}
+		var inputs: Dictionary = Attire.case_inputs(spec)
+		var agent: Dictionary = inputs["agent"]
+		var clock: Dictionary = inputs["clock"]
 		var got: Dictionary = Attire.layers_for(agent, clock)
 		var expected: Dictionary = spec.get("expected", {})
 		for k: String in expected:
 			_expect(case, bool(got.get(k, false)) == bool(expected[k]), "%s %s" % [String(spec.get("id")), k])
-	# Pixel check: after the fix, --apply-model uses the plain variants.
+	# The retired --apply-model path duplicated this scene-state check with the
+	# Python rule model and a default sprite; the fresh captures are authority.
 	var py := _python()
 	var script := ProjectSettings.globalize_path("res://tools/check_attire.py")
 	var out := []
-	var code := OS.execute(py, PackedStringArray([script, "--apply-model"]), out, true, true)
+	var code := OS.execute(py, PackedStringArray([script, "--dir", _artifact_path("attire")]), out, true, true)
 	for line: String in out:
 		print(line)
-	_expect(case, code == 0, "attire pixel check --apply-model exits 0")
-	var frames := OS.get_environment("LESSVILLE_ATTIRE_DIR")
-	if not frames.is_empty() and FileAccess.file_exists(frames + "/outfit-state.json"):
-		out = []
-		code = OS.execute(py, PackedStringArray([script, "--dir", frames]), out, true, true)
-		for line: String in out:
-			print(line)
-		_expect(case, code == 0, "attire pixel check on review frames exits 0")
+	_expect(case, code == 0, "attire pixel check on review frames exits 0")
 	_end_case(case)
+
+
+## Mutation proofs: edit a temporary copy of one artifact and require the
+## checker to reject it with its own diagnostic. A checker that always exits 0
+## fails these three cases.
+func _test_mutation_seat_geometry() -> void:
+	var case := _begin_case("mutation: seat-geometry.json office.desk.center hip moved 24 px off the seat surface")
+	_run_mutation(case, "seat", "seats")
+	_end_case(case)
+
+
+func _test_mutation_attire_layers() -> void:
+	var case := _begin_case("mutation: outfit-state.json maya-cafe-1230 apron flipped")
+	_run_mutation(case, "attire", "attire")
+	_end_case(case)
+
+
+func _test_mutation_atmosphere_frame() -> void:
+	var case := _begin_case("mutation: atmosphere town-2200.png replaced with the lamp-free reference")
+	_run_mutation(case, "atmosphere", "atmosphere")
+	_end_case(case)
+
+
+func _test_security_render() -> void:
+	var case := _begin_case("Security Lab fixture render")
+	var dir := _artifact_path("security")
+	var script := ProjectSettings.globalize_path("res://tools/check_security_lab_render.py")
+	var args := PackedStringArray([script, "--dir", dir])
+	var output := []
+	var code := OS.execute(_python(), args, output, true, true)
+	for line: String in output:
+		print(line)
+	_expect(case, code == 0, "fresh PNG has ink and visible surfaces in every Security Lab section")
+	_end_case(case)
+	if code != 0:
+		return
+
+	var mutation := _begin_case("mutation: Security Lab PNG replaced with a blank image")
+	var image := Image.load_from_file(dir.path_join("panel.png"))
+	var path := dir.path_join("blank.png")
+	image.fill(Color.BLACK)
+	var saved := image.save_png(path)
+	_expect(mutation, saved == OK, "write blank mutation with original render dimensions")
+	if saved == OK:
+		output.clear()
+		args.append_array(PackedStringArray(["--image", path]))
+		code = OS.execute(_python(), args, output, true, true)
+		DirAccess.remove_absolute(path)
+		_expect(mutation, code == 1 and "missing drawing in section: Header" in "".join(output), "pixel checker rejects blank PNG, not merely a missing artifact")
+	_end_case(mutation)
+
+
+func _run_mutation(case: Dictionary, kind: String, artifact: String) -> void:
+	var checkers := {
+		"seat": "res://tools/check_seat_render.py",
+		"attire": "res://tools/check_attire.py",
+		"atmosphere": "res://tools/check_atmosphere.py",
+	}
+	var checker := String(checkers[kind])
+	var py := _python()
+	var script := ProjectSettings.globalize_path("res://tools/mutation_check.py")
+	var out := []
+	var code := OS.execute(py, PackedStringArray([
+		script, kind, "--dir", _artifact_path(artifact),
+		"--checker", ProjectSettings.globalize_path(checker),
+	]), out, true, true)
+	for line: String in out:
+		print(line)
+	_expect(case, code == 0, "checker rejects the %s mutation with its own diagnostic" % kind)
 
 
 func _test_terrace_visible() -> void:
@@ -1051,32 +1208,12 @@ func _test_lin_profile_hair() -> void:
 	for line: String in out:
 		print(line)
 	_expect(case, code == 0, "Lin profile hair-coverage check on sprite files exits 0")
-	# The reviewer inspects the rendered home 22:00 and café 18:30 crops, not
-	# the PNG on disk. Render those two interiors (xvfb/OpenGL — dummy headless
-	# cannot capture) and apply the same metrics to the head at the seat anchor.
+	# The gate's attire captures include the rendered home 22:00 and café 18:30
+	# scenes this check measures. A standalone run may still point
+	# LESSVILLE_LIN_HAIR_RENDERS at its own render directory.
 	var rend := OS.get_environment("LESSVILLE_LIN_HAIR_RENDERS")
 	if rend.is_empty():
-		rend = _artifact_path("lin-hair-renders")
-		var prev_out := OS.get_environment("LESSVILLE_ATTIRE_OUT")
-		var prev_only := OS.get_environment("LESSVILLE_ATTIRE_ONLY")
-		var godot := OS.get_executable_path()
-		for cid: String in ["lin-home-2200", "lin-cafe-study-1830"]:
-			var args := PackedStringArray([
-				"-a", godot, "--path", ".",
-				"--no-header", "--audio-driver", "Dummy",
-				"--display-driver", "x11", "--rendering-driver", "opengl3",
-				"--script", "res://tools/render_attire.gd",
-			])
-			OS.set_environment("LESSVILLE_ATTIRE_OUT", rend)
-			OS.set_environment("LESSVILLE_ATTIRE_ONLY", cid)
-			var rout: Array = []
-			var rcode := OS.execute("xvfb-run", args, rout, true, true)
-			for line: String in rout:
-				print(line)
-			if rcode != 0:
-				_expect(case, false, "render %s for hair-coverage check exits 0" % cid)
-		OS.set_environment("LESSVILLE_ATTIRE_OUT", prev_out)
-		OS.set_environment("LESSVILLE_ATTIRE_ONLY", prev_only)
+		rend = _artifact_path("attire")
 	out = []
 	code = OS.execute(py, PackedStringArray([script, "--renders-only", "--renders", rend,
 		"--scratch", _artifact_path("lin-hair-render-heads")]), out, true, true)
@@ -1091,7 +1228,7 @@ func _test_terrace_sitter_layers() -> void:
 	var py := _python()
 	var script := ProjectSettings.globalize_path("res://tools/check_terrace_sitter_layers.py")
 	var out := []
-	var code := OS.execute(py, PackedStringArray([script]), out, true, true)
+	var code := OS.execute(py, PackedStringArray([script, "--dir", _artifact_path("seats")]), out, true, true)
 	for line: String in out:
 		print(line)
 	_expect(case, code == 0, "terrace sitter-layer check exits 0")

@@ -1,9 +1,7 @@
 # Lessville implementation notes (working file)
 
-Project: <project-root> (Godot 4.7.2 generic starter, Cloud; PORT=3000 HOST=0.0.0.0).
-Game runtime: `$GAME_RUNTIME`
-Delivery: npm run check -> node $GAME_RUNTIME/save-release.mjs -> npm run check -- --pack -> push exact SHA -> GET game/sharing/releases/<sha>.
-Need: loading screen (web/loading.html), favicon + OG cover (read game-sharing.md), config/build true/site check.
+Project: Lessville, built from the Godot 4.7.2 generic starter.
+The Manus Node verification and release workflow was retired in slice 2. Run `tools/godot_check.sh` and see [developer commands](DEV-COMMANDS.md) for export and backend checks.
 
 ## Architecture
 - backend/agentd (Rust, axum, path deps on <lessdb-source-root> crates less-engine/less-query/less-common). Embedded LessDB engine is the single directory owner. Owns deterministic simulation + agent policies; every memory/message/decision/event is a LessDB SQL INSERT; recall uses SQL SELECT with ACL subquery on lv_scope_members. SQL log ring buffer exposed to UI.
@@ -38,16 +36,16 @@ Edges: A-B B-C B-W C-D D-F F-E F-G G-H H-I I-J H-X C-K K-N K-L L-M M-H K-SW SW-S
 Indoor (home/office/cafe) agents hidden on map -> badge + close-up interior overlay. Outdoor park/bus_stop drawn. Offmap exits: grocery/gym->X, trail->S, bo away->W, lin away/school via bus.
 Road: y 735-895, bus lane near stop y~790; bus stop x~480. Lamps at (140,560),(515,215),(1150,580),(1435,580),(325,880),(1190,880),(1390,880).
 Layout plan: logical 1600x900, stretch canvas_items keep. Top bar 56px; town 1040x693 at (0,56); places strip below; right panel 560 wide: roster + tabs Story/Agent/LessDB/Truth.
-Starter: keep autoloads (ManusFontTheme, SaveStore, I18n, TuningStore, AudioDirector, TuningBridge). Fonts res://assets/template/fonts/ui_{regular,medium,bold}.tres, display/ dir. Replace maze scripts; test_suite expect string in game-verification.json.
+Starter: keep autoloads (ManusFontTheme, SaveStore, I18n, TuningStore, AudioDirector, TuningBridge) and the bundled UI fonts. Verify the Lessville adaptation with `tools/godot_check.sh`.
 Backend build: cargo build --offline --release (tokio 'signal' feature removed: signal-hook-registry not cached). Binary at <lessdb-target>/release/lessville-agentd.
 
 ## Progress (2026-10-08 09:34)
 - Backend built and exercised against an embedded database. Verified day-1 restock, consent request, errand deduplication, table hold and bus delay with zero SQL errors.
-- Client written: scripts/main.gd, scripts/lessville/{api_client,town_view,interior_view,ui_kit}.gd; config/lessville.json api_base. Maze scripts/shaders removed. project.godot: 1600x900 keep, name Lessville.
-- TODO: new test/test_suite.gd (expect "[lessville-tests] PASS:" in game-verification.json), tools/verify_exported_pack.gd for Lessville, tuning.json trim (maze ids), localization keys, icon (config/icon still runner.png), loading shell web/loading.html, game-sharing.json/OG, npm run check, preview build, native capture, save-release, push.
+- Client written: scripts/main.gd, scripts/lessville/{api_client,town_view,interior_view,ui_kit}.gd; config/lessville.json api_base. The original maze scripts and shaders were removed. project.godot: 1600x900 keep, name Lessville.
+- At this checkpoint, the test suite, pack check, tuning, localization, icon, loading shell, sharing assets, preview and release work remained. The Manus Node verifier and release workflow were retired in slice 2.
 
 ## Progress (09:49)
-- npm run check passes (58 checks incl. live service); game-verification.json expects "[lessville-tests] PASS:".
+- The then-current Manus verifier passed 58 checks, including a live-service probe. It was retired in slice 2; the current gate is `tools/godot_check.sh`.
 - Browser: Godot canvas is 1280x1100 real; browser_click needs real coords (screenshot 893x768 × 1.433). Verified title, town, Mind, provenance modal, café interior, bus, rain.
 - Day-2 consequences verified from stored rows: Lin takes 07:40 bus (mem #10), Bo starts usual (mem #12), Ama dedupes errand, Ama park-not-trail (mem #16).
 - Verified that the service resumes from LessDB on restart.
@@ -81,12 +79,12 @@ Backend build: cargo build --offline --release (tokio 'signal' feature removed: 
 - Local mock drill (deploy/mock_gateway.py) passed: public 403s, phrase calls ~410 chars ≈1.26 neurons, budget exhaustion → rules only + "skipped" rows, R2-route checkpoint upload + restore on wiped disk.
 - FOUND: LessDB UNIQUE is eventually exact (docs/DESIGN-DECISIONS.md D6; tests/sqllogictest/05_uniqueness.slt "Duplicate keys across parts are visible until OPTIMIZE"). lv_kv had 2 'world' rows → resume picked an older snapshot → id reuse + replayed events (duplicate mem:15). Fix in main.rs: collapse() = engine.flush+engine.optimize on lv_kv/lv_agent_state before resume and before every checkpoint archive; snapshot read ORDER BY sim_minute DESC LIMIT 1; id counters raised to MAX(id). Also: embedded LessSession SQL has no OPTIMIZE statement (only CLI TUI special-cases it) → LessDB gap.
 - llm.rs: context rows dedup by id; shared memories attributed "Ama, family: ...".
-- Release: `node "$GAME_RUNTIME/save-release.mjs" --message ...` produces site/ (publish output); `npm run check -- --pack`; push exact SHA to main. Cloudflare public/ = copy of site/.
+- The Manus release checkpoint produced the `site/` output that Cloudflare copied to `public/`. That Node release and pack verification workflow was retired in slice 2.
 
 
 ## Release v2.1.0
 - Title-screen tips now describe passive observation and context retrieval; they no longer imply public nudges are available.
-- Public version label is rendered in the title screen and set in `package.json` and `project.godot`.
+- The public version label was rendered on the title screen and recorded in the root Node manifest and `project.godot`; the Node manifest was retired in slice 2.
 - SQL observer entries shorten only the displayed SQL text to 480 characters; LessDB receives the complete statement. World checkpoints retain the newest 20 feed items because full history is stored in LessDB tables.
 - The live Cloudflare rollout completed after a cache-busting container image update; the service restored from R2 and public observer mode remained active.
 

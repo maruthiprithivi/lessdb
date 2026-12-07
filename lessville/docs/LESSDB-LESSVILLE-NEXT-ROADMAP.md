@@ -176,7 +176,7 @@ This order keeps the public simulation believable, keeps the infrastructure belo
 
 The physical-simulation gap is now closed at the staging level: Reachy Mini has an official daemon-backed view, while MicroDuck exposes the official four-body model, real `robotd --sim` camera and daemon-driven operator view as distinct sources in one shared-coordinate hub. The hub is an orchestration/projection layer, not a merged physics engine.
 
-A separate Security Lab now runs six named personas through four knowledge quadrants. It persists bounded security events, guardrail verdicts and decisions in embedded LessDB, reloads its versioned scenario snapshot, and visibly distinguishes observed, blocked and dangerous compound paths. The next product step is to promote the security envelope and omission explanations into the incubating `less-agent` contract rather than treating the current API as native authorization.
+The Security Lab runs six named personas through four knowledge quadrants. The backend persists bounded security events, guardrail verdicts and decisions in embedded LessDB and reloads its versioned scenario snapshot. The observer is now the Godot **Security** tab, which distinguishes observed, blocked and dangerous compound paths; `tools/capture_security_state.gd` records the [headless learning report](SECURITY-TRUST-SIMULATION.md#run-locally). The next product step is to promote the security envelope and omission explanations into the incubating `less-agent` contract rather than treating the current API as native authorization.
 
 ### Production hardening rollout — 2026-10-12
 
@@ -185,8 +185,8 @@ observer-only `ville.lessdb.dev` runtime from source checkpoint `8640f5d`.
 Post-rollout state exposed two authoritative signals, six traffic actors and
 eight background residents. The refreshed content-addressed PCK was verified
 live from R2, and public control, security-step and physical-replay writes all
-remained blocked with HTTP 403. Reachy Mini, MicroDuck and Security Lab remain
-temporary private/staging surfaces and were not deployed to production.
+remained blocked with HTTP 403. The Reachy Mini, MicroDuck and then-standalone
+Security Lab staging observers were not included in that deployment.
 
 ### Approval-gated policy proposal rollout — 2026-10-12
 

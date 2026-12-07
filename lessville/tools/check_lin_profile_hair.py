@@ -8,8 +8,9 @@ Authority is Lin's plain, no-gear standing front frames (lin_plain_0..3).
 The seated-front sheet frame lin_plain_seat_0 still shows the teal cap, so
 it is not used as the ratio reference. Ratios from the standing fronts are
 applied to the four side-profile plains, and to Lin's head in the rendered
-home 22:00 and café 18:30 scenes (located from the seat catalog anchor and
-InteriorView's 1.2 draw scale — not a mask fitted to the output).
+home 22:00 and café 18:30 scenes. The render check samples the dest rect and
+native character pass Godot exported for that draw (outfit-state.json), so it
+repeats no seat placement or draw-scale math.
 
 The sprite-file check must FAIL on the f423a7e skullcap plains and PASS on
 the painted plains. The render check must FAIL on the gallery-step3-a3
@@ -19,6 +20,7 @@ the same path draws the current PNGs.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -307,14 +309,10 @@ def ref_from(rows: list[dict]) -> dict:
 
 # --- Rendered-scene check -------------------------------------------------
 
-INTERIOR_SCALE = 1.2
-HIP_ROW = 78
-SEATS_JSON = ROOT / "config/seats.json"
-
-# The two review scenes review inspects. Hips come from seats.json; the frame is
-# the one InteriorView._draw_agent_row selects: _frame_key returns lin_seat_e/w
-# (interior_view.gd _side_frame / _frame_key), then Attire.apply_key
-# (attire.gd) rewrites it to lin_plain_seat_e/w when Lin is settled indoors.
+# The two review scenes review inspects. The seat id and frame are the ones
+# review pinned. The drawn frame, dest rect, flip and native character pass
+# come from Godot's attire capture (outfit-state.json); nothing here rebuilds
+# InteriorView's feet/scale/hip placement or the frame choice.
 RENDER_CASES = [
     {
         "id": "lin-home-2200",
@@ -332,15 +330,7 @@ RENDER_CASES = [
     },
 ]
 
-
-def _seat_hip(seat_id: str) -> tuple[float, float]:
-    import json
-    data = json.loads(SEATS_JSON.read_text())
-    for s in data.get("seats", []):
-        if s.get("id") == seat_id:
-            h = s["hip"]
-            return float(h[0]), float(h[1])
-    raise KeyError(f"seat {seat_id} not in {SEATS_JSON}")
+SPRITE_SIZE = (96, 112)
 
 
 def _find_view(root: Path, names: list[str]) -> Path | None:
@@ -351,62 +341,127 @@ def _find_view(root: Path, names: list[str]) -> Path | None:
     return None
 
 
-def extract_head_from_view(view: Image.Image, hip: tuple[float, float], sprite: Image.Image) -> Image.Image:
-    """Sample the 96x112 sprite dest from an interior view.
+def _load_outfit_state(root: Path) -> tuple[dict, str | None]:
+    """Godot's attire capture record: resolved frame, seat and draw rect."""
+    path = root / "outfit-state.json"
+    if not path.is_file():
+        return {}, f"missing {path}"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        return {}, f"cannot read {path}: {exc}"
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(cases, dict):
+        return {}, f"{path} has no cases object"
+    return cases, None
 
-    Matches InteriorView._draw_sprite (s=1, scale 1.2, feet-anchored):
-    dest origin = feet - (96*1.2/2, 112*1.2), feet = hip + (112-78)*1.2.
-    A 1px west snap is applied because the dest x origin sits on a half-pixel
+
+def _record_png(rec: dict, key: str, base: Path) -> Path | None:
+    rel = rec.get(key)
+    if not isinstance(rel, str) or not rel:
+        return None
+    path = Path(rel)
+    return path if path.is_absolute() else base / path
+
+
+def _frame_name(value: str) -> str:
+    return value[:-4] if value.endswith(".png") else value
+
+
+def _error_rec(case_id: str, why: str) -> dict:
+    return {
+        "file": case_id,
+        "error": why,
+        "issues": [why],
+        "ok": False,
+        "cover": 0, "skin_frac": 0, "curl_frac": 0, "wall_run": 0, "sil": 0, "eye_y": None,
+    }
+
+
+def extract_head_from_view(view: Image.Image, rect: tuple[float, float, float, float],
+                           alpha: Image.Image, flip: bool) -> Image.Image:
+    """Sample the sprite dest from a Godot interior view.
+
+    `rect` is the dest the draw used (outfit-state.json), so no hip, feet or
+    scale math is repeated here. Alpha comes from the native-size character
+    pass of the same draw, mirrored when the draw flipped the texture. The
+    -1 west pixel snap stays because the dest x origin lands on a half-pixel
     at this scale; without it the café head is sampled one texel off and the
-    wall-run metric flickers. Alpha is taken from the expected plain frame
-    (the asset apply_key should load), not from the render, so background
-    wall/furniture in the dest rect is dropped.
+    wall-run metric flickers.
     """
-    import math
-
     view_rgb = view.convert("RGB")
-    feet = (hip[0], hip[1] + (112 - HIP_ROW) * INTERIOR_SCALE)
-    x0 = feet[0] - 96 * INTERIOR_SCALE / 2
-    y0 = feet[1] - 112 * INTERIOR_SCALE
     pix = view_rgb.load()
     vw, vh = view_rgb.size
-    out = Image.new("RGBA", (96, 112), (0, 0, 0, 0))
-    for sy in range(112):
-        for sx in range(96):
-            vx = int(round(x0 - 1 + (sx + 0.5) * INTERIOR_SCALE))
-            vy = int(round(y0 + (sy + 0.5) * INTERIOR_SCALE))
-            sa = sprite.getpixel((sx, sy))[3]
+    x0, y0, w, h = rect
+    sx_scale = w / SPRITE_SIZE[0]
+    sy_scale = h / SPRITE_SIZE[1]
+    out = Image.new("RGBA", SPRITE_SIZE, (0, 0, 0, 0))
+    for sy in range(SPRITE_SIZE[1]):
+        for sx in range(SPRITE_SIZE[0]):
+            vx = int(round(x0 - 1 + (sx + 0.5) * sx_scale))
+            vy = int(round(y0 + (sy + 0.5) * sy_scale))
+            asx = SPRITE_SIZE[0] - 1 - sx if flip else sx
+            sa = alpha.getpixel((asx, sy))[3]
             if 0 <= vx < vw and 0 <= vy < vh:
                 r, g, b = pix[vx, vy]
                 out.putpixel((sx, sy), (r, g, b, sa))
     return out
 
 
-def measure_render_case(view_path: Path, case: dict, char: Path, scratch: Path) -> dict:
-    hip = _seat_hip(case["seat_id"])
-    sprite_path = char / case["frame"]
-    if not sprite_path.is_file():
-        return {"file": case["id"], "error": f"missing sprite {sprite_path}", "issues": [f"missing sprite {sprite_path}"], "ok": False}
-    sprite = Image.open(sprite_path).convert("RGBA")
+def measure_render_case(view_path: Path, case: dict, rec: dict | None,
+                        base: Path, scratch: Path) -> dict:
+    cid = case["id"]
+    if rec is None:
+        return _error_rec(cid, "no case record in outfit-state.json")
+    seat = rec.get("seat_id")
+    if not isinstance(seat, str) or seat != case["seat_id"]:
+        return _error_rec(cid, f"seat_id {seat!r} != pinned {case['seat_id']}")
+    frame = rec.get("frame")
+    if not isinstance(frame, str) or not frame:
+        return _error_rec(cid, "outfit-state.json record has no drawn frame")
+    if _frame_name(frame) != _frame_name(case["frame"]):
+        return _error_rec(cid, f"drawn frame {frame} != pinned {case['frame']}")
+    rect = rec.get("rect")
+    if not isinstance(rect, list) or len(rect) != 4:
+        return _error_rec(cid, "outfit-state.json record has no rect")
+    try:
+        r = tuple(float(v) for v in rect)
+    except (TypeError, ValueError):
+        return _error_rec(cid, f"rect {rect!r} is not four numbers")
+    if r[2] <= 0.0 or r[3] <= 0.0:
+        return _error_rec(cid, f"rect {list(r)} has no drawable size")
+    alpha_path = _record_png(rec, "character_png", base)
+    if alpha_path is None:
+        return _error_rec(cid, "no character_png of the drawn texture")
+    if not alpha_path.is_file():
+        return _error_rec(cid, f"missing character_png {alpha_path}")
+    alpha = Image.open(alpha_path).convert("RGBA")
+    if alpha.size != SPRITE_SIZE:
+        return _error_rec(cid, f"character_png size {alpha.size} != {SPRITE_SIZE}")
+    if alpha.getchannel("A").getextrema()[1] < 32:
+        return _error_rec(cid, "character_png alpha is empty")
     view = Image.open(view_path).convert("RGB")
-    head = extract_head_from_view(view, hip, sprite)
+    head = extract_head_from_view(view, r, alpha, bool(rec.get("flip", False)))
     scratch.parent.mkdir(parents=True, exist_ok=True)
     head.save(scratch)
-    rec = measure(scratch, case["facing"])
-    rec["file"] = f"{case['id']} ({view_path.name}, {case['frame']} @ {case['seat_id']} hip={hip})"
-    rec["view"] = str(view_path)
-    rec["frame"] = case["frame"]
-    rec["seat_id"] = case["seat_id"]
-    return rec
+    m = measure(scratch, case["facing"])
+    m["file"] = f"{cid} ({view_path.name}, {frame} @ {seat} rect={list(r)})"
+    m["view"] = str(view_path)
+    m["frame"] = frame
+    m["seat_id"] = seat
+    return m
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=str(CHAR_DIR), help="character PNG directory")
-    ap.add_argument("--renders", default="", help="directory of rendered interior views (home 22:00, café 18:30)")
+    ap.add_argument("--renders", default="", help="Godot attire capture dir (outfit-state.json, view.png, character.png)")
     ap.add_argument("--renders-only", action="store_true", help="skip the on-disk sprite-file check")
     ap.add_argument("--scratch", default="/tmp/lin-hair-render-heads", help="where to write extracted 96x112 heads")
     args = ap.parse_args()
+    if args.renders_only and not args.renders:
+        print("FAIL: --renders-only needs a --renders capture directory (no render inputs to measure)")
+        return 1
     char = Path(args.dir)
 
     def load(name: str, facing: str) -> dict:
@@ -467,19 +522,19 @@ def main() -> int:
     if args.renders:
         rend = Path(args.renders)
         print(f"rendered scenes: {rend}")
+        records, state_err = _load_outfit_state(rend)
         scratch_root = Path(args.scratch)
         for case in RENDER_CASES:
             view = _find_view(rend, case["views"])
-            if view is None:
-                rec = {
-                    "file": case["id"],
-                    "error": f"missing view, tried {case['views']} under {rend}",
-                    "issues": [f"missing view, tried {case['views']} under {rend}"],
-                    "ok": False,
-                    "cover": 0, "skin_frac": 0, "curl_frac": 0, "wall_run": 0, "sil": 0, "eye_y": None,
-                }
+            if state_err:
+                rec = _error_rec(case["id"], state_err)
+            elif view is None:
+                rec = _error_rec(case["id"], f"missing view, tried {case['views']} under {rend}")
             else:
-                rec = measure_render_case(view, case, char, scratch_root / f"{case['id']}.png")
+                rec = measure_render_case(
+                    view, case, records.get(case["id"]), rend,
+                    scratch_root / f"{case['id']}.png",
+                )
             render_recs.append(rec)
             show("render", rec, ref_front)
         print()

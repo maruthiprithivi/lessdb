@@ -25,13 +25,15 @@ Lessville is a fictional research simulation showing how a small world of script
 
 ## Local development
 
-The public deployment is the authoritative shared world. For local development, use the project workflow and a local agent service; do not point experiments at the public write paths. See the deployment report for the exact build, checkpoint and rollout process.
+The public deployment is the authoritative shared world. Use a private local agent service for development; do not point experiments at public write paths. Run `tools/godot_check.sh` to verify the Godot project. See [developer commands](docs/DEV-COMMANDS.md) for standalone render checks, crossing sims, export and backend checks. See [detached jobs](docs/OMP-JOBS.md) for the local writer and review workflow.
+The Manus Node runtime was retired in slice 2; the Godot autoloads and resources remain.
+The [Security Lab](docs/SECURITY-TRUST-SIMULATION.md) is the Godot client's read-only **Security** tab. Its staging driver runs separately, and `tools/capture_security_state.gd` captures learning reports headlessly.
 
 ---
 
 # Generic Game Template
 
-This versioned source is owned by the Webdev Addon. Use the installed Game workflow for initialization, preview, release and publishing. Matching gameplay source: template-provenance.json. Existing projects are never overwritten by a new starter.
+Historical starter reference. Lessville replaces the sample maze; the current local workflow is documented above.
 
 For online multiplayer, read [the shared service guide](docs/game-multiplayer.md).
 
@@ -55,10 +57,7 @@ languages are optional; required Share OG and explicit media, concept or feature
 Default to desktop. Add or test touch controls, portrait layouts or mobile-browser support only when the user asks.
 Sharing a Web link is not a mobile request. Keep inherited controls working without expanding mobile coverage.
 
-Choose the [delivery scope](game-delivery.md#delivery-scope-and-stopping-boundary) from the request. Ordinary managed
-delivery is check → save-release.mjs → applicable check --pack → push the exact SHA and confirm the checkpoint.
-Documentation-only edits need no engine boot. Do not add audit reports, speculative test suites, a separate
-self-review phase or duplicate validation workers.
+Use [Lessville's developer commands](docs/DEV-COMMANDS.md) for verification and local export.
 
 ### Ownership boundaries
 Keep flow, authoritative simulation and scoring, input, entities, tuning, presentation and persistence in their
@@ -263,7 +262,7 @@ not publish. Keep the adapter in `scripts/manus/preview/`, which release exclude
 player Settings and gameplay consumers remain. Existing genre rules below identify the actual parameter owners.
 
 ### Export constraints
-Include runtime JSON/CSV/TXT through include_filter or Godot resources. Keep Web thread_support=false, resource paths discoverable, and the template-specific size budget. Use the Session port and the Addon preview/export workflow; do not hardcode the old Sandbox port or overwrite generated site/dist. Change identity through project.godot and the editable game loading shell, not generated HTML.
+Include runtime JSON/CSV/TXT through include_filter or Godot resources. Keep Web thread_support=false, resource paths discoverable, and the template-specific size budget. Use the Godot Web preset and do not overwrite generated site/dist. Change identity through project.godot and the editable game loading shell, not generated HTML.
 
 ## Reference identity and purpose
 `game-generic` is the Godot 4.7.2 fallback scaffold for Manus GameDev. Its reference game is **Generic Game Template**, a two-stage collection/chase game with a minimalist graphite, porcelain, and brushed-metal presentation. The title action is **START GAME**. Collect every energy node and power-up while avoiding sentinels; complete both circuits to win.
@@ -273,7 +272,7 @@ Select it only without a matching specialized genre; follow the [game-generic ex
 The template intentionally contains **no default audio media**. Its silent baseline is an explicit template-owner choice; future adaptations follow the shared audio requirements and their user's choices.
 
 ## Source architecture
-For an explicitly requested 3D game, initialization selects `scenes/manus_world_3d.tscn` with `scripts/manus/world_3d.gd`: this single owner supplies the Node3D world, camera and movement. Read those actual paths first. The layout below describes the original 2D reference, whose maze owners are not the active 3D scene. The 3D overlay is a starting scaffold; replace its primitive world and scaffold checks with the requested game and meaningful outcomes.
+The upstream 3D overlay was a separate starter option, not part of this checkout. The layout below describes the historical 2D reference, not Lessville's source tree.
 ```text
 game-generic/
 ├── project.godot                  # identity, input, autoloads, font, viewport
@@ -318,20 +317,9 @@ After Apply, Save with Manus reads a snapshot and sends it to the task for sourc
 These rules override frozen README tuning instructions: do not recreate a native panel, launcher, F10 shortcut or native Tweak capture. Preserve existing protocol/runtime guards; ordinary game generation needs no Addon transport implementation reading.
 
 ## Run and verify
-```bash
-npm run check                   # finite import, boot and game-owned outcome hooks
-npm run build                   # current standalone export through the shared runtime
-npm run check -- --pack          # verify that current export and applicable outcome hooks
-```
-Use the runtime directory returned by init/attach and the installed Game workflow. Keep meaningful game-specific hooks in optional `game-verification.json`; an absent hook file is normal before one is needed. Fresh compatibility aliases delegate to this same finite verifier. Older READMEs and `tools/verify.sh` may hardcode the maze scene, obsolete resource-audit assumptions or a different `dist/index.pck`; adapt relevant outcome hooks instead of repairing that separate pipeline. Asset sync/build own dependency, hash and current-export checks. The Web preset uses `thread_support=false`; developer tools and fixtures stay outside the playable export.
+Run `tools/godot_check.sh` for clean import, script parsing and the offline Lessville suite. Export with the Godot Web preset as shown in [developer commands](docs/DEV-COMMANDS.md). Developer tools and fixtures stay outside the playable export.
 
-The original 2D reference's native capture uses the actual viewport and renderer; adapt its scene/state selectors for another game and run without `--editor`:
-```bash
-GENERIC2D_CAPTURE_PATH=/absolute/path/title.png godot --path . --script tools/capture_native.gd
-GENERIC2D_CAPTURE_PATH=/absolute/path/game.png GENERIC2D_CAPTURE_GAME=1 godot --path . --script tools/capture_native.gd
-GENERIC2D_CAPTURE_PATH=/absolute/path/pause.png GENERIC2D_CAPTURE_PAUSE=1 godot --path . --script tools/capture_native.gd
-```
-`GENERIC2D_CAPTURE_ZH=1` selects Chinese; `GENERIC2D_CAPTURE_TUTORIAL=1` with the game flag captures onboarding. Use a real renderer; headless Dummy output is not visual evidence. Browser acceptance belongs to the user under the shared workflow.
+For native visual checks, the gate captures fresh seat geometry and crops, atmosphere and attire frames with a real renderer, then measures those captures.
 
 ## Controls and playable loop
 | Action | Keyboard | Gamepad | Pointer/touch |

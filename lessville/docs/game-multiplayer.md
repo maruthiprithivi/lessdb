@@ -1,10 +1,6 @@
 # Multiplayer game services
 
-Read this when the user requests online multiplayer; single-player templates stay offline by default. This page owns
-the shared service workflow, and the selected game's guide or README owns its messages, rules and tests.
-Project-local `docs/game-multiplayer.md` and README-backed Skills may be older snapshots; follow this installed page
-for cloud-computer selection, updates and responsive controls. A cloud computer selected in Multiplayer is a
-deployment target, not an already running game server.
+Upstream multiplayer guide, retained for reference. It describes the Generic Multiplayer starter and its external deployment workflow, not live paths or multiplayer support in Lessville.
 
 ## Read the runnable source before adapting
 

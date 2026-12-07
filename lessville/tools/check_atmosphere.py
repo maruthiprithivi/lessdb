@@ -3,55 +3,27 @@
 
 Measures the exact Town PNGs the gallery publishes (1536x1024, map pixels = image
 pixels). Thresholds live in config/atmosphere_gates.json and are absolute.
+
+The night lighting checks compare the rendered frame with the Godot-rendered
+reference frame ``town-<night_key>-ref.png``: the same clock, sky and ambient
+grade with lamp halos and warm window wash disabled. The reference is required;
+without it the local light effects cannot be isolated.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
-from PIL import Image
-
-import scene_lighting as sl
+import atmosphere_measurement as measure
+from art import derive_scene_lamps as scene_art
 
 ROOT = Path(__file__).resolve().parents[1]
 GATES_PATH = ROOT / "config" / "atmosphere_gates.json"
 
 
-def luma(r: int, g: int, b: int) -> float:
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def band_stats(im: Image.Image, box: tuple[int, int, int, int]) -> dict:
-    x0, y0, x1, y1 = box
-    x0, y0 = max(0, x0), max(0, y0)
-    x1, y1 = min(im.width, x1), min(im.height, y1)
-    if x1 <= x0 or y1 <= y0:
-        return {"lum": 0.0, "r": 0.0, "g": 0.0, "b": 0.0, "n": 0}
-    crop = im.convert("RGB").crop((x0, y0, x1, y1))
-    px = list(crop.get_flattened_data() if hasattr(crop, "get_flattened_data") else crop.getdata())
-    n = len(px)
-    rs = sum(p[0] for p in px) / n
-    gs = sum(p[1] for p in px) / n
-    bs = sum(p[2] for p in px) / n
-    return {"lum": luma(rs, gs, bs), "r": rs, "g": gs, "b": bs, "n": n}
-
-
-def mae_luma(a: Image.Image, b: Image.Image, box: tuple[int, int, int, int]) -> float:
-    x0, y0, x1, y1 = box
-    ca = a.convert("RGB").crop((x0, y0, x1, y1))
-    cb = b.convert("RGB").crop((x0, y0, x1, y1))
-    pa = list(ca.getdata())
-    pb = list(cb.getdata())
-    if not pa or len(pa) != len(pb):
-        return 0.0
-    return sum(abs(luma(*x) - luma(*y)) for x, y in zip(pa, pb)) / len(pa)
-
-
 def load_gates(path: Path) -> dict:
     return json.loads(path.read_text())
-
 
 
 def check_lighting(folder: Path, gates: dict) -> list[str]:
@@ -59,7 +31,8 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
 
     Glass and lamp sprites are derived from town.png (the location art) and
     compared to the rendered pixels. The hand-authored TOWN_WINDOWS / LAMPS
-    lists are never read.
+    lists are never read. Local light effects are the difference between the
+    rendered night frame and its light-effect-free reference frame.
     """
     fails: list[str] = []
     lighting = gates.get("lighting") or {}
@@ -68,19 +41,32 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
     night_key = lighting.get("night_key", "2200")
     dusk_key = lighting.get("dusk_key", "1830")
     night_path = folder / f"town-{night_key}.png"
+    ref_path = folder / f"town-{night_key}-ref.png"
     dusk_path = folder / f"town-{dusk_key}.png"
     if not night_path.exists():
         fails.append(f"missing {night_path.name} for lighting checks")
         return fails
-    scene = sl.load_scene()
+    if not ref_path.exists():
+        fails.append(
+            f"missing {ref_path.name}: the atmosphere renderer must emit the "
+            "lamp/window-free night reference with the night frame"
+        )
+        return fails
+    scene = scene_art.load_scene()
     town, glass, lamps = scene["rgb"], scene["glass"], scene["lamps"]
     print(f"  scene: {int(glass.sum())} glass pixels, {len(lamps)} art-derived lamps")
-    darkness = float(lighting.get("night_darkness", 0.74))
-    render = sl._as_rgb(night_path)
+    render = measure.as_rgb(night_path)
+    reference = measure.as_rgb(ref_path)
+    delta = measure.frame_delta(render, reference)
+    print(
+        f"  reference {ref_path.name}: {delta['warm_px']} warm px, "
+        f"mean |dluma|={delta['mean_abs_luma']:.2f}, "
+        f"mean dR={delta['mean_dr']:.2f}, max dR={delta['max_dr']:.1f}"
+    )
 
     # (a) glass-mask containment
-    contain = sl.glass_containment(
-        render, town, glass, lamps, darkness,
+    contain = measure.glass_containment(
+        render, reference, glass, lamps,
         glow_radius=float(lighting.get("glow_extent_max_dist", 48)),
     )
     max_frac = float(lighting.get("max_spill_frac", 0.03))
@@ -97,13 +83,13 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
         )
 
     # (b) glow-on-lamp, including the café-front / terrace ROI
-    glow = sl.glow_mask(render, town, glass, darkness, contain)
-    g = sl.glow_on_lamp(
+    glow = measure.glow_mask(render, reference, glass, contain)
+    g = measure.glow_on_lamp(
         glow,
         lamps,
         max_centroid_dist=float(lighting.get("glow_centroid_max_dist", 28)),
         max_extent=float(lighting.get("glow_extent_max_dist", 48)),
-        roi=sl.CAFE_FRONT,
+        roi=measure.CAFE_FRONT,
         max_far_pixels=int(lighting.get("glow_extent_max_far_pixels", 200)),
         max_far_frac=float(lighting.get("glow_extent_max_far_frac", 0.08)),
     )
@@ -112,18 +98,14 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
         f"{g['far_centroids']} far centroids, extent far={g['n_far_extent']} ({g['far_frac']:.1%})"
         + (f", terrace ROI n={g['roi']['n']} dist={g['roi']['dist']:.1f}" if g.get("roi") and g["roi"].get("dist") is not None else "")
     )
-    far_frac_lim = float(lighting.get("glow_extent_max_far_frac", 0.08))
-    far_px_lim = int(lighting.get("glow_extent_max_far_pixels", 200))
     for msg in g["fails"]:
-        # The extent fail message is gated by both pixel count and fraction in glow_on_lamp;
-        # re-state all fails that the helper already decided.
         fails.append(f"(b) {msg}")
 
     # (b2) same glow-on-lamp rule on the WHOLE building band, using a glow
     # mask that does not trust a leaky glass mask (wall-coloured source pixels
     # outside a real window pane must sit on a lamp).
-    wall_glow = sl.whole_frame_glow(render, town, glass, lamps, darkness, contain)
-    wg = sl.glow_on_lamp(
+    wall_glow = measure.whole_frame_glow(render, reference, town, glass, lamps, contain)
+    wg = measure.glow_on_lamp(
         wall_glow,
         lamps,
         max_centroid_dist=float(lighting.get("glow_centroid_max_dist", 28)),
@@ -140,7 +122,7 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
         fails.append(f"(b) whole-frame {msg}")
 
     # (c) every lamp lit after dark
-    lit = sl.lamps_lit(
+    lit = measure.lamps_lit(
         glow,
         lamps,
         radius=float(lighting.get("lamp_annulus_radius", 28)),
@@ -159,7 +141,7 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
     if not dusk_path.exists():
         fails.append(f"missing {dusk_path.name} for dusk warmth gate")
         return fails
-    dusk = sl.dusk_warmth(sl._as_rgb(dusk_path))
+    dusk = measure.dusk_warmth(measure.as_rgb(dusk_path))
     body = dusk["body"]
     warm_min = float(lighting.get("dusk_body_warm_min", 16.0))
     sat_min = float(lighting.get("dusk_body_sat_min", 0.14))
@@ -183,8 +165,8 @@ def check_lighting(folder: Path, gates: dict) -> list[str]:
         if not path.exists():
             fails.append(f"missing {path.name} for daylight lamp-off check")
             continue
-        off = sl.lamps_off_daylight(sl._as_rgb(path), lamps, head_r=head_r,
-                                    warm_max=warm_max, sat_max=sat_max)
+        off = measure.lamps_off_daylight(measure.as_rgb(path), lamps, head_r=head_r,
+                                         warm_max=warm_max, sat_max=sat_max)
         print(
             f"  (e) lamps off in daylight {path.name}: {off['n_off']}/{off['n_lamps']} off "
             f"(head R-B<{warm_max}, sat<{sat_max})"
@@ -208,8 +190,7 @@ def check_dir(folder: Path, gates: dict) -> list[str]:
         if not path.exists():
             fails.append(f"missing {path.name}")
             continue
-        im = Image.open(path)
-        st = band_stats(im, sky_box)
+        st = measure.band_stats(measure.as_rgb(path), sky_box)
         lo, hi = spec["lum_min"], spec["lum_max"]
         print(
             f"  {spec['label']} {path.name}: sky lum={st['lum']:.1f} "
@@ -233,16 +214,8 @@ def check_dir(folder: Path, gates: dict) -> list[str]:
     if not fa.exists() or not fb.exists():
         fails.append("missing wind-a.png or wind-b.png")
     else:
-        fx0, fy0, fw, fh = gates["flag_roi"]
-        # flag_roi is [x, y, w, h] if 4 nums starting with 748,488,72,72
-        # also accept [x0,y0,x1,y1] if x1>x0+20 and looks like a corner
-        if fw > fx0 + 20 and fh > fy0 + 20:
-            flag_box = (fx0, fy0, fw, fh)  # already xyxy?
-            # our json is [748, 488, 820, 560] as xyxy in the comment, wait:
-            # I wrote "flag_roi": [748, 488, 820, 560] in the first draft then
-            # changed notes. Check actual file. We'll normalize below.
         flag_box = _as_xyxy(gates["flag_roi"])
-        d = mae_luma(Image.open(fa), Image.open(fb), flag_box)
+        d = measure.luma_mae(measure.as_rgb(fa), measure.as_rgb(fb), flag_box)
         need = float(gates["wind_min_mae"])
         print(f"  wind flag_roi={flag_box} mae={d:.2f} want >= {need}")
         if d < need:

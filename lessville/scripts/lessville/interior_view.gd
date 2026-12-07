@@ -50,6 +50,11 @@ var _tex := {}
 var _anim := 0.0
 var _iv := {}  # id -> {pos, target, dir, alpha, leaving}
 var _last_frame := {}  # id -> last texture key that actually existed
+## Debug capture for the seat render checks: set to an agent id before a draw and
+## read captured_character after it. The real _draw fills it with the texture and
+## rect it actually used for that agent; every _draw starts by clearing it.
+var capture_character := ""
+var captured_character: Dictionary = {}
 
 
 func _ready() -> void:
@@ -322,6 +327,7 @@ func _talking(a: Dictionary) -> bool:
 
 
 func _draw() -> void:
+	captured_character = {}
 	if location == "":
 		return
 	var s := size.x / 768.0
@@ -428,7 +434,7 @@ func _draw_agent_row(r: Array, s: float) -> void:
 	var facing := String(v.get("facing", "s"))
 	var profile := key.ends_with("_e") or key.ends_with("_w")
 	var flip: bool = (bool(v.get("moving", false)) and (v["dir"] as Vector2).x < -0.2) or (not bool(v.get("moving", false)) and facing == "w" and not profile)
-	_draw_sprite(key, v["pos"], s, float(v.get("alpha", 1.0)), flip, 1.0)
+	_draw_sprite(key, v["pos"], s, float(v.get("alpha", 1.0)), flip, 1.0, String(a.get("id")), base, layers)
 
 
 func _draw_furniture_overlays(s: float) -> void:
@@ -443,11 +449,22 @@ func _draw_furniture_overlays(s: float) -> void:
 			drawn[name] = true
 
 
-func _draw_sprite(key: String, feet: Vector2, s: float, alpha: float, flip: bool, scale_k: float) -> void:
+func _draw_sprite(key: String, feet: Vector2, s: float, alpha: float, flip: bool, scale_k: float,
+		id: String = "", base_key: String = "", layers: Dictionary = {}) -> void:
 	if not _tex.has(key) or alpha <= 0.01:
 		return
 	var sz := Vector2(96, 112) * s * 1.2 * scale_k
 	var pos := feet * s
+	if id != "" and id == capture_character:
+		captured_character = {
+			"frame": key,
+			"texture": _tex[key],
+			"rect": Rect2(pos - Vector2(sz.x / 2, sz.y), sz),
+			"layers": layers,
+			"base_frame": base_key,
+			"flip": flip,
+			"alpha": alpha,
+		}
 	var tint := Color(1, 1, 1, alpha)
 	if flip:
 		draw_set_transform(pos, 0.0, Vector2(-1, 1))
@@ -598,13 +615,3 @@ func _draw_interior_atmosphere(s: float) -> void:
 			draw_rect(rr, Color(1.0, 0.97, 0.90, 0.06), true)
 
 
-
-
-func debug_outfit(a: Dictionary, v: Dictionary = {}) -> Dictionary:
-	if v.is_empty() and _iv.has(String(a.get("id"))):
-		v = _iv[String(a.get("id"))]
-	var base := _hands_free(a, _frame_key(a, v)) if not v.is_empty() else "%s_0" % String(a.get("id"))
-	var clock: Dictionary = state.get("clock", {}) if state.get("clock") is Dictionary else {}
-	var layers: Dictionary = Attire.layers_for(a, clock)
-	var key := Attire.apply_key(String(a.get("id")), base, layers, func(k: String) -> bool: return _tex.has(k))
-	return {"frame": key, "layers": layers, "base_frame": base}

@@ -27,6 +27,3 @@ node_modules/
 
 # Template fonts (subset WOFF2) restore from assets.lock.json like other media.
 deploy/cloudflare/wrangler.recovery.jsonc
-
-# Model tokenizer used to count thinking tokens when a stream has no usage (L-0052). Not committed (12 MB).
-tools/realism_loop/fixtures/qwen38-tokenizer.json

@@ -1,6 +1,6 @@
 # Lessville: LessDB Agent World, delivery report
 
-**Checkpoint:** backend source `f9b1810`, release/operations checkpoint `2887dcb`. The source checkpoint is published to the canonical project remote. The official MicroDuck robotd adapter and visual twin are local/research tooling and have **not** been rolled into the public `ville.lessdb.dev` container.
+**Checkpoint:** backend source `f9b1810`, release/operations checkpoint `2887dcb`. The MicroDuck camera and visual twin were research tools, not part of the public container; they were retired in slice 2.
 **Project:** `<project-root>` (Godot 4 Web client) and `<project-root>/backend/agentd` (Rust agent service built against the qualified LessDB source).
 
 ## What it is
@@ -38,8 +38,7 @@ They run on a shared, persisted Asia/Singapore clock that you can pause, step an
 
 ## Validation
 
-- `npm run check`: passes. That includes 58 Lessville checks: assets, path routing, state rendering, panels, and a live-service run.
-- `npm run check -- --pack`: passes on the release candidate.
+- The then-current Manus verifier passed 58 Lessville checks covering assets, routing, state rendering, panels and the live service. Its pack verification passed on the release candidate. Both commands were retired in slice 2; use [developer commands](DEV-COMMANDS.md) for the current gate and export.
 - Browser check of the preview: title screen, town, Mind panel, provenance modal, café interior, bus, rain and clicks all worked.
 - Checkpoint readback: `preparation: ready`, `gamePublishReady: true`. A favicon and a 1200×630 cover are registered.
 
@@ -86,16 +85,15 @@ test-only fixtures, make no model call and do not touch production.
   seeded deterministic weather. The UI labels the source as live or fallback.
   This is not an uptime or production-weather guarantee. Attribution and limits are
   recorded in `OPEN-METEO-INTEGRATION-NOTES.md`.
-- The fresh executable passed `npm run scenario:stability`: x4 and x8 runs each
+- The fresh executable passed `tools/run_world_stability.py`: x4 and x8 runs each
   produced 27 samples, with monotonic logical time, eight stable background
   residents, unique traffic identities, bounded route positions and the explicit
   `seeded-fallback` source. The harness now allocates free ports and fails if its
   child service exits, preventing stale-service false positives.
 
 The local slice was release-gated and rolled into the public `ville.lessdb.dev`
-runtime on 2026-10-12. The SC-04 fixture and embodied/security injection
-harnesses remain private test/staging tools; they do not add public mutation
-routes.
+runtime on 2026-10-12. For local reproduction, use the SC-04 fixture and the [Godot Security tab or headless capture](SECURITY-TRUST-SIMULATION.md#run-locally).
+The separate embodied injection harness was retired in slice 2.
 
 ### Security and traffic hardening — 2026-10-12
 
@@ -112,7 +110,8 @@ routes.
 - Proposal-only embodied injection passed for Reachy Mini and MicroDuck in
   private staging. Duplicate observations remained duplicate-safe, proposal
   reconciliations were denied, and actuator flags stayed false. These are
-  staging adapter tests, not robot safety or production deployment.
+  historical staging tests, not robot safety or production deployment. The
+  harness was retired in slice 2.
 - A bounded security observation capture showed deterministic trust/quadrant
   projections and a blocked compound-path verdict. Its short window did not
   add events, so no new self-learned pattern is claimed.
@@ -135,8 +134,8 @@ the release gate before any rollout.
   checkpoint restore from R2 and zero checkpoint failures at verification time.
 - `POST /api/control`, `POST /api/security/step` and `POST /api/physical/replay`
   each remained HTTP 403, preserving observer-only public operation.
-- The deployed surface does not include the Reachy Mini, MicroDuck or Security
-  Lab staging servers. Those remain temporary observer/research environments.
+- That deployment did not include the then-separate Reachy Mini, MicroDuck or
+  Security Lab staging observers. The physical staging tools were retired in slice 2.
 
 ### Approval-gated policy proposal rollout — 2026-10-12
 
@@ -202,27 +201,12 @@ the release gate before any rollout.
 
 ### Public research map — 2026-10-12
 
-- `https://ville.lessdb.dev/simulations` is now the stable visitor directory
-  for the companion research surfaces.
-- The production landing/loading shell links to that directory so visitors can
-  discover the Security Lab, the unified Reachy Mini/MicroDuck Embodied Lab,
-  the official-model MicroDuck robotd view and the four-body MicroDuck swarm.
-- The cards link to the currently healthy temporary public staging services;
-  they are not proxied into the production container. The page labels them as
-  observer-only staging and states that simulator policies are deterministic or
-  simulator-backed, not physical robot control or native security guarantees.
-- This mapping adds no public mutation route, no actuator route and no new
-  model/provider budget. Because the staging services are session-hosted, the
-  links may be unavailable if their staging session is stopped; a durable
-  always-on embodied deployment remains a separate infrastructure decision.
+- The release added a research directory to the public site, linking to then-current observer-only staging surfaces. The embodied tools were retired in slice 2. Use the Godot **Security** tab and the separate staging driver described in [developer commands](DEV-COMMANDS.md#security-lab) for the current security observer.
 
-## How to run it locally (sandbox)
+## Run locally
 
-```sh
-LESSVILLE_DATA=/data LESSVILLE_PORT=8790 \
-  <lessdb-target>/release/lessville-agentd
-cd <project-root> && npm run dev   # then npm run preview:build
-```
+See [developer commands](DEV-COMMANDS.md) for the local backend, Godot client,
+verification and export. The Manus Node preview was retired in slice 2.
 
 ## Cloudflare deployment — ville.lessdb.dev (2026-10-08)
 
@@ -267,17 +251,17 @@ The account list API was available, but billing profile/history/usage/pay-as-you
 
 ### Embodied and security staging — 2026-10-12
 
-The physical simulations are now in a clearer state than the original visual-twin-only presentation:
+Historical staging evidence: the physical tools below were retired in slice 2.
 
 - Reachy Mini has a local official `reachy-mini-daemon --sim --headless` session. The new daemon-backed visual reads SDK pose state and mirrors it onto the official MuJoCo model. It is available through temporary staging only.
 - MicroDuck has three distinct staging sources: a four-body official-model swarm visual with LessDB scope/proposal telemetry, the official `robotd --sim` camera stream, and the official-model operator view driven by robotd body readback. They are shown together but are not falsely presented as one merged physics engine or four independent robotd control loops.
 - The unified staging hub was re-run with all four sources live and the shared frame `lessville:embodied-district/v1`; the page reported Reachy, swarm, camera and operator sources as healthy and exposed LessDB physical analytics.
 - The new Security Lab models six named personas, four knowledge quadrants, prompt-injection content, compound private-data/outbound risk, explicit guardrail verdicts and an evolving trust loop. Each step writes application-owned `lv_events`, `lv_decisions` and a `security.world` snapshot to embedded LessDB. It is a local/staging research simulation, not a security certification.
+- The current observer is the Godot **Security** tab. Capture the same learning report with `tools/capture_security_state.gd`; it does not drive the scenario.
 
-The Reachy Mini, MicroDuck and Security Lab experimental surfaces are not rolled
-into the public `ville.lessdb.dev` container. The traffic-light/world-hardening
-slice is deployed, while public production remains observer-only with its
-existing budget, checkpoint, model-cap and access guardrails.
+None of these staging tools was rolled into the public `ville.lessdb.dev`
+container. The traffic-light/world-hardening slice was deployed; public
+production remained observer-only.
 
 
 ### Identity continuity and competency-state rollout — 2026-10-19

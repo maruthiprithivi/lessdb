@@ -2,7 +2,7 @@
 
 **Status:** proposed architecture; not yet deployed or enabled.
 
-This plan answers what is required to move the temporary Reachy Mini, MicroDuck and Security Lab surfaces to durable public services while keeping the existing LessVille town deployment and its cost guardrails honest.
+This historical hosting proposal considered durable public surfaces for the Reachy Mini, MicroDuck and security/trust simulations without changing the existing LessVille town deployment or its cost guardrails. The current [Security Lab](SECURITY-TRUST-SIMULATION.md) is the Godot **Security** tab, with headless reports from `tools/capture_security_state.gd`; there is no separate observer server.
 
 ## Executive recommendation
 
@@ -11,7 +11,7 @@ Do **not** move the embodied simulators into the existing `lite` Cloudflare Cont
 The current sandbox process snapshot is not a production benchmark, but the active physical stack collectively used roughly 5 GB RSS and more than two CPU cores across Reachy, MicroDuck, robotd/MuJoCo, swarm and orchestration processes. That makes a single 1/16-vCPU, 256 MiB `lite` instance unsuitable. A practical first durable target is:
 
 - one Docker host with **at least 8 GB RAM and 2 shared CPU units**;
-- pinned, reproducible images for Reachy Mini, MicroDuck/robotd, the swarm, the Security Lab and the read-only unified hub;
+- pinned, reproducible images for the proposed Reachy Mini, MicroDuck/robotd, swarm and read-only unified hub services;
 - a persistent local volume only for the 24-hour operational window, crash spool and deployment state;
 - R2 as the durable archive and checkpoint store;
 - a reverse proxy with TLS and separate public read-only subdomains or paths;
@@ -28,7 +28,7 @@ Use Docker Compose or an equivalent orchestrator with immutable image digests. T
 
 | Service | Role | Public exposure |
 |---|---|---|
-| `security-lab` | Six-persona observer-only security/trust simulation | `GET /`, `/health`, `/state.json` only |
+| `lessville-agentd` (security state) | Supplies the six-persona trust simulation to the Godot Security tab | `GET /api/security/state` and `GET /api/tables` for the observer |
 | `reachy-sim` | Official Reachy Mini daemon-backed MuJoCo visual | Read-only rendered state and health |
 | `microduck-robotd` | Official MicroDuck robotd simulator and camera/body readback | Read-only rendered state and health |
 | `microduck-swarm` | Official-model bounded swarm visual | Read-only rendered state and health |
@@ -45,18 +45,18 @@ Each image should have:
 - explicit CPU/memory limits;
 - `restart: unless-stopped` or an equivalent supervisor policy;
 - a Docker `HEALTHCHECK` that validates the service's own `/health` response;
-- a separate semantic probe for `/state.json`; and
+- a separate semantic probe for its read-only state feed; and
 - a release marker containing source revision, image digest and model/daemon versions.
 
 ### 2. Use a durable front door
 
-Keep `ville.lessdb.dev` as the public LessVille front door. Put the companion services behind separate subdomains such as `security.lessdb.dev` and `embodied.lessdb.dev`, or route them through a Worker that performs no mutation and adds the same security headers.
+Keep `ville.lessdb.dev` as the public LessVille front door. Serve the Security tab in the Godot build and route its read-only backend requests through that front door. Any future embodied companion service would use a separate read-only front door.
 
 The public routes should expose only:
 
 - `GET /`;
 - `GET /health`;
-- `GET /state.json` or an equivalent read-only state endpoint; and
+- read-only state endpoints appropriate to the service; and
 - static rendered frames/media required by the observer UI.
 
 Do not expose local daemon ports, robotd sockets, internal LessDB endpoints, shell access, actuator commands, reconciliation controls or staging backends.
@@ -134,7 +134,7 @@ Cloudflare Containers currently includes 25 GiB-hours of memory, 375 vCPU-minute
 |---|---:|---:|---|
 | `lite` | 1/16 vCPU, 256 MiB, 2 GB | `$9.50` at full allocation | Current town only; not embodied stack |
 | `basic` | 1/4 vCPU, 1 GiB, 4 GB | `$24.44` at full CPU | Too small for all physical sources |
-| `standard-1` | 1/2 vCPU, 4 GiB, 8 GB | `$57.57` at full CPU | Possible security lab or reduced stack; CPU likely tight |
+| `standard-1` | 1/2 vCPU, 4 GiB, 8 GB | `$57.57` at full CPU | Possible reduced companion stack; CPU likely tight |
 | `standard-2` | 1 vCPU, 6 GiB, 12 GB | `$97.17` at full CPU | Memory plausible; CPU likely tight for all current sources |
 | `standard-3` | 2 vCPU, 8 GiB, 16 GB | `$162.70` at full CPU | More credible single-container physical stack; far above budget |
 
@@ -210,15 +210,15 @@ This gives a practical detection window of roughly 5–15 minutes without making
 ### Phase A — no new hosting spend
 
 - Implement the 24-hour local spool and verified R2 archive worker against a fresh private store.
-- Add semantic `/health` and `/state.json` tests for all current services.
+- Add semantic health and state-feed tests for the services in scope.
 - Add the probe result schema and a local Docker Compose rehearsal.
 - Measure compressed bytes/day, peak RSS, CPU and frame latency for 24–72 hours.
 - Keep public staging unchanged.
 
 ### Phase B — durable security observer
 
-- Move only the Security Lab and health-agent to a persistent Docker host.
-- Add a durable hostname and read-only proxy.
+- Keep the Security observer in Godot; validate both backend GETs and headless capture before proposing a rollout.
+- Supervise the private staging driver separately if a persistent staging environment is needed.
 - Enable restart, structured logs, bounded R2 archival and alerting after the destination is chosen.
 - Do not move Reachy/MicroDuck until the host passes the resource and visual-state soak test.
 

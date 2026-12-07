@@ -5,9 +5,13 @@ extends Node
 signal state_received(state: Dictionary)
 signal connection_changed(online: bool, message: String)
 signal reply(kind: String, ok: bool, data: Dictionary)
+signal security_snapshot_received(state: Dictionary, tables: Dictionary)
 
 const CONFIG_PATH := "res://config/lessville.json"
 const POLL_SECONDS := 0.4
+const SECURITY_STATE_PATH := "/api/security/state"
+const TABLES_PATH := "/api/tables"
+const SECURITY_POLL_SECONDS := 3.0
 
 var base_url := "http://127.0.0.1:8790"
 var online := false
@@ -18,14 +22,20 @@ var _poller: HTTPRequest
 var _poll_busy := false
 var _poll_timer := 0.0
 var _failures := 0
+var _security_polling := false
+var _security_busy := false
+var _security_timer := 0.0
+var _security_state: Dictionary = {}
 
 
 func _ready() -> void:
 	base_url = _resolve_base_url()
+	requests_enabled = requests_enabled and OS.get_environment("LESSVILLE_CHECK_OFFLINE") != "1"
 	_poller = HTTPRequest.new()
 	_poller.timeout = 6.0
 	add_child(_poller)
 	_poller.request_completed.connect(_on_poll_done)
+	reply.connect(_on_security_reply)
 
 
 func _resolve_base_url() -> String:
@@ -63,6 +73,12 @@ func stop_polling() -> void:
 
 
 func _process(delta: float) -> void:
+	if _security_polling and requests_enabled and not _security_busy:
+		_security_timer -= delta
+		if _security_timer <= 0.0:
+			_security_timer = SECURITY_POLL_SECONDS
+			_security_busy = true
+			read_security_state()
 	if not polling or _poll_busy:
 		return
 	_poll_timer -= delta
@@ -97,6 +113,38 @@ func _mark_failure(message: String) -> void:
 	if online or _failures == 1:
 		online = false
 		connection_changed.emit(false, message)
+
+
+## Begin or end GET-only polling with the Security tab's visibility.
+func set_security_polling(enabled: bool) -> void:
+	if _security_polling == enabled:
+		return
+	_security_polling = enabled
+	_security_timer = 0.0
+	if enabled and not requests_enabled:
+		security_snapshot_received.emit({}, {})
+
+
+func read_security_state() -> void:
+	call_api("security_state", SECURITY_STATE_PATH)
+
+
+func _on_security_reply(kind: String, ok: bool, data: Dictionary) -> void:
+	if not _security_busy or kind not in ["security_state", "security_tables"]:
+		return
+	if _security_polling and ok and kind == "security_state":
+		_security_state = data
+		call_api("security_tables", TABLES_PATH)
+		return
+	_security_busy = false
+	var current := _security_state
+	_security_state = {}
+	if not _security_polling:
+		return
+	if ok and kind == "security_tables":
+		security_snapshot_received.emit(current, data)
+	else:
+		security_snapshot_received.emit({}, {})
 
 
 ## One-shot GET/POST; result arrives through `reply(kind, ok, data)`.

@@ -1,49 +1,39 @@
 #!/usr/bin/env python3
-"""Headless seating check. Fails the build if a character is not visibly
-seated on the furniture seat surface.
+"""Headless seating check on Godot-rendered seat captures.
 
-This asserts the property the reviewer inspects, not a proxy:
-  1. The catalog hip lies inside a seat_surface mask derived from the actual
-     chair / bench / stool / log pixels in the location art (not a rectangle
-     drawn around the hip).
-  2. After compositing the exact gallery frame and furniture overlay, a
-     minimum number of sprite-palette pixels remain visible in the TORSO
-     band of the sprite (rows 56–77, chest/waist above the sit line).
-  3. For ordinary sit poses, a minimum number of sprite-palette pixels
-     remain visible in the LEGS band (rows 88–111). Sit-type poses at a
-     desk (`pose == "type"`) and seats marked `legs_hidden` (a front-facing
-     desk that is supposed to hide the lower body) do not require legs;
-     they still require a visible torso.
-  4. A furniture overlay may not cover more than MAX_TORSO_OCCLUSION of the
-     torso-band character pixels (a small table-edge overlap is allowed;
-     painting out the chest is not).
-  5. Expected facing is derived from the furniture, independent of the
-     catalog `facing` field: opposite the recorded chair_back (the side of
-     the seat_surface where the chair/sofa/bench back sits in the location
-     art); otherwise toward the centroid of faces_furniture (an explicit
-     overlay, not seat["fg"]); otherwise the recorded open_side on
-     backless furniture. The catalog facing and the rendered frame
-     direction (_e/_w/front/back) must both match that derived value.
+Godot resolves and draws everything; this script only measures the pixels it
+produced. Run tools/export_seat_geometry.gd, then tools/render_seats.gd with
+LESSVILLE_OUT=<dir>, then `check_seat_render.py --dir <dir>`. Expected files:
+seat-geometry.json, seat-render.json, <id>.png (actual scene crop) and
+<id>.sprite.png (same-position sprite-only reference from the actual draw).
 
-The check composites each catalog seat with the same frame and crop the
-gallery publishes.
+It asserts the property the reviewer inspects, not a proxy:
+  1. The exported catalog hip lies inside the furniture-derived seat_surface.
+  2. After the real view draw, at least MIN_VISIBLE_TORSO reference pixels in the
+     TORSO band are still the sprite's own pixels (not covered).
+  3. For ordinary sit poses, at least MIN_VISIBLE_LEGS remain in the LEGS band.
+     `pose == "type"` and seats marked `legs_hidden` do not require legs; they
+     still require a visible torso.
+  4. A seat with a furniture overlay may not cover more than MAX_TORSO_OCCLUSION
+     of its visible torso-band pixels.
+  5. Expected facing is derived by Godot from the furniture, independent of the
+     catalog `facing` field (opposite chair_back, otherwise toward
+     faces_furniture, otherwise open_side). Catalog facing and the frame the
+     real draw used must both match it.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import seatlib as sl
+import seat_data as sl
 
-REF_AGENT = "sam"
-GALLERY_CROP_PAD = 24
-
-# Native 96×112 sprite rows. Hip row is 78 (see seatlib / Godot HIP_ROW).
 BAND_HEAD = (0, 55)
 BAND_TORSO = (56, 77)  # chest and waist above the sit line
 BAND_LAP = (78, 87)
@@ -54,9 +44,13 @@ MIN_VISIBLE_LEGS = 25
 MAX_TORSO_OCCLUSION = 0.65  # side sitters face into the table, so the front of
                              # the jacket may sit under the rim; 0.65 still fails a
                              # painted-out torso (attempt-2 dining.east was 98%).
+CHAR_ALPHA = 32  # same alpha floor and sprite palette the old checker used
+PIXEL_TOLERANCE = 27  # squared RGB distance allowed between scene and reference
+RECT_TOLERANCE = 0.5  # exported geometry rect vs the rect the draw reported
 
 FAIL: list[str] = []
 FAIL_IDS: list[str] = []
+_PALETTE_CACHE: dict[str, set[tuple[int, int, int]] | None] = {}
 
 
 def fail(msg: str, sid: str | None = None) -> None:
@@ -66,91 +60,23 @@ def fail(msg: str, sid: str | None = None) -> None:
     print("FAIL:", msg)
 
 
-def load_bg(loc: str) -> Image.Image:
-    name = "town.png" if loc == "town" else f"{loc}.png"
-    return Image.open(sl.LOC_DIR / name).convert("RGBA")
-
-
-def blit_sprite(canvas: Image.Image, sprite: Image.Image, rect: tuple[float, float, float, float], flip: bool) -> None:
-    x0, y0, x1, y1 = rect
-    w, h = int(round(x1 - x0)), int(round(y1 - y0))
-    if w <= 0 or h <= 0:
-        return
-    sp = sprite.resize((w, h), Image.Resampling.NEAREST)
-    if flip:
-        sp = sp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    canvas.paste(sp, (int(round(x0)), int(round(y0))), sp)
-
-
-def apply_fg(canvas: Image.Image, fg_name: str | None) -> Image.Image | None:
-    if not fg_name:
-        return None
-    path = sl.FG_DIR / f"{fg_name}.png"
-    if not path.exists():
-        fail(f"missing foreground overlay {fg_name}")
-        return None
-    fg = Image.open(path).convert("RGBA")
-    if fg.size != canvas.size:
-        fail(f"fg {fg_name} size {fg.size} != canvas {canvas.size}")
-        return fg
-    canvas.alpha_composite(fg)
-    return fg
-
-
-def gallery_frame(agent: str, seat: dict) -> str:
-    return sl.frame_for(agent, seat)
-
-
-def gallery_crop_box(canvas_size: tuple[int, int], rect: tuple[float, float, float, float], pad: int = GALLERY_CROP_PAD):
-    x0, y0, x1, y1 = [int(round(v)) for v in rect]
-    w, h = canvas_size
-    return (
-        max(0, x0 - pad),
-        max(0, y0 - pad),
-        min(w, x1 + pad),
-        min(h, y1 + pad),
-    )
-
-
-def composite_seat(cat: dict, seat: dict, agent: str = REF_AGENT):
-    """Return (canvas, char_layer, sprite, rect, frame_name, flipped). Same path as the gallery."""
-    bg = load_bg(seat["location"])
-    canvas = bg.copy()
-    hip = (float(seat["hip"][0]), float(seat["hip"][1]))
-    rect = sl.sprite_rect_from_hip(hip, cat, seat)
-    frame = gallery_frame(agent, seat)
-    sprite_path = sl.CHAR_DIR / frame
-    if not sprite_path.exists():
-        fail(f"{seat['id']}: gallery frame {frame} is missing", seat["id"])
-        empty = Image.new("RGBA", bg.size, (0, 0, 0, 0))
-        return canvas, empty, Image.new("RGBA", (96, 112), (0, 0, 0, 0)), rect, frame, False
-    sprite = Image.open(sprite_path).convert("RGBA")
-    flip = seat.get("facing") == "w" and not (frame.endswith("_w.png") or "_w." in frame)
-    if frame.endswith("_e.png") or "_e." in frame:
-        flip = False
-    char_layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    blit_sprite(char_layer, sprite, rect, flip)
-    canvas.alpha_composite(char_layer)
-    if seat.get("fg"):
-        apply_fg(canvas, seat["fg"])
-    return canvas, char_layer, sprite, rect, frame, flip
-
-
-def sprite_palette(sprite: Image.Image) -> set[tuple[int, int, int]]:
-    pal = set()
-    px = sprite.load()
-    w, h = sprite.size
-    for y in range(h):
-        for x in range(w):
-            r, g, b, a = px[x, y]
-            if a >= 32:
-                pal.add((r, g, b))
-    return pal
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text())
 
 
 def is_side_frame(frame: str) -> bool:
     stem = Path(frame).stem
     return stem.endswith("_e") or stem.endswith("_w") or "_side_" in stem or stem.endswith("_side")
+
+
+def frame_direction(frame: str) -> str | None:
+    """Cardinal implied by the drawn filename, or None for a front/back frame."""
+    stem = Path(frame).stem
+    if stem.endswith("_e") or "_e." in Path(frame).name:
+        return "e"
+    if stem.endswith("_w") or "_w." in Path(frame).name:
+        return "w"
+    return None
 
 
 def band_of_row(sy: int) -> str:
@@ -163,136 +89,87 @@ def band_of_row(sy: int) -> str:
     return "legs"
 
 
-def legs_required(seat: dict) -> bool:
+def legs_required(geo: dict) -> bool:
     """Ordinary sit poses must show legs. Typists at a desk, and seats
-    explicitly marked legs_hidden (a front-facing desk that is supposed
-    to hide the lower body), do not."""
-    if str(seat.get("pose", "seat")) == "type":
+    explicitly marked legs_hidden (a front-facing desk that is supposed to
+    hide the lower body), do not."""
+    if str(geo.get("pose", "seat")) == "type":
         return False
-    if seat.get("legs_hidden"):
+    if geo.get("legs_hidden"):
         return False
     return True
 
 
+def texture_palette(texture_path: str | None) -> set[tuple[int, int, int]] | None:
+    """Palette of the exact texture the real draw used (alpha >= 32).
+
+    The reference pass is filtered like the game, so only reference pixels whose
+    RGB is still an authored sprite colour count toward the body denominator.
+    This restores the old alpha>=32 + sprite-palette acceptance.
+    """
+    if not texture_path:
+        return None
+    if texture_path in _PALETTE_CACHE:
+        return _PALETTE_CACHE[texture_path]
+    path = Path(texture_path)
+    if str(path).startswith("res://"):
+        path = sl.ROOT / str(path)[len("res://"):]
+    if not path.exists():
+        # Import-remapped textures can report a cache path; fall back to the
+        # authored character PNG with the same filename.
+        candidate = sl.ROOT / "assets" / "game" / "characters" / Path(texture_path).name
+        if candidate.exists():
+            path = candidate
+    if not path.exists():
+        _PALETTE_CACHE[texture_path] = None
+        return None
+    palette: set[tuple[int, int, int]] = set()
+    im = Image.open(path).convert("RGBA")
+    colors = im.getcolors(maxcolors=im.width * im.height) or []
+    for _count, color in colors:
+        if color[3] >= CHAR_ALPHA:
+            palette.add(color[:3])
+    _PALETTE_CACHE[texture_path] = palette
+    return palette
 
 
-OPP_DIR = {"n": "s", "s": "n", "e": "w", "w": "e"}
+def count_bands(
+    scene: Image.Image,
+    sprite: Image.Image,
+    rect,
+    crop,
+    scale: float,
+    palette: set[tuple[int, int, int]],
+) -> dict[str, dict[str, int]]:
+    """Count sprite vs still-visible sprite pixels per body band.
 
-
-def overlay_centroid(overlay: dict) -> tuple[float, float]:
-    if "ellipse" in overlay:
-        cx, cy, _rx, _ry = overlay["ellipse"]
-        return float(cx), float(cy)
-    xs, ys = [], []
-    for poly in overlay.get("polygons") or []:
-        for x, y in poly:
-            xs.append(float(x))
-            ys.append(float(y))
-    if not xs:
-        raise ValueError("overlay has no ellipse or polygons")
-    return sum(xs) / len(xs), sum(ys) / len(ys)
-
-
-def cardinal_toward(hip: tuple[float, float], dest: tuple[float, float]) -> str:
-    dx = dest[0] - hip[0]
-    dy = dest[1] - hip[1]
-    if dx == 0 and dy == 0:
-        raise ValueError("hip coincides with furniture centroid")
-    if abs(dx) >= abs(dy):
-        return "e" if dx > 0 else "w"
-    return "s" if dy > 0 else "n"
-
-
-def furniture_centroid(cat: dict, ref) -> tuple[float, float]:
-    if isinstance(ref, str):
-        overlays = cat.get("overlays") or {}
-        if ref not in overlays:
-            raise KeyError(f"faces_furniture overlay {ref!r} is not in the catalog")
-        return overlay_centroid(overlays[ref])
-    if isinstance(ref, dict) and "centroid" in ref:
-        c = ref["centroid"]
-        return float(c[0]), float(c[1])
-    if isinstance(ref, dict):
-        return overlay_centroid(ref)
-    raise TypeError(f"faces_furniture must be an overlay id or geometry, got {type(ref)}")
-
-
-def derived_facing(cat: dict, seat: dict) -> tuple[str | None, str]:
-    """Return (expected_facing, source). Furniture first, never seat['facing']."""
-    sid = seat["id"]
-    back = seat.get("chair_back")
-    faces = seat.get("faces_furniture")
-    open_side = seat.get("open_side")
-    derived = None
-    source = None
-    if back is not None:
-        if back not in OPP_DIR:
-            fail(f"{sid}: chair_back={back!r} is not n/e/s/w", sid)
-            return None, "invalid chair_back"
-        derived = OPP_DIR[back]
-        source = f"opposite chair_back={back}"
-    if faces is not None:
-        try:
-            centroid = furniture_centroid(cat, faces)
-            toward = cardinal_toward((float(seat["hip"][0]), float(seat["hip"][1])), centroid)
-        except (KeyError, ValueError, TypeError) as exc:
-            fail(f"{sid}: cannot derive facing from faces_furniture={faces!r}: {exc}", sid)
-            return derived, source or "faces_furniture error"
-        if derived is not None and toward != derived:
-            fail(
-                f"{sid}: chair_back implies facing={derived} but faces_furniture={faces} "
-                f"(centroid {centroid[0]:.1f},{centroid[1]:.1f}) implies {toward}",
-                sid,
-            )
-        if derived is None:
-            derived = toward
-            source = f"toward faces_furniture={faces} centroid=({centroid[0]:.1f},{centroid[1]:.1f})"
-        else:
-            source = f"opposite chair_back={back}, agrees with faces_furniture={faces}"
-    if derived is None and open_side is not None:
-        if open_side not in OPP_DIR:
-            fail(f"{sid}: open_side={open_side!r} is not n/e/s/w", sid)
-            return None, "invalid open_side"
-        derived = open_side
-        source = f"open_side={open_side} (backless furniture)"
-    if derived is None:
-        fail(
-            f"{sid}: no facing derivation (need chair_back, faces_furniture, or open_side)",
-            sid,
-        )
-        return None, "missing derivation"
-    return derived, source
-
-
-def frame_direction(frame: str) -> str | None:
-    """Cardinal implied by the rendered filename, or None if it is a front/back frame."""
-    stem = Path(frame).stem
-    if stem.endswith("_e") or "_e." in Path(frame).name:
-        return "e"
-    if stem.endswith("_w") or "_w." in Path(frame).name:
-        return "w"
-    return None  # front or back; n vs s is selected by frame_for from facing
-
-def count_bands(canvas: Image.Image, char_layer: Image.Image, rect, palette) -> dict[str, dict[str, int]]:
-    """Count character vs still-visible sprite pixels per body band."""
-    x0, y0, x1, y1 = rect
-    scale = (y1 - y0) / 112.0 if (y1 - y0) else 1.0
+    `rect` is [x, y, w, h] from the draw; `sprite` is the Godot-rendered
+    reference of the texture/rect the real draw used, drawn at the same
+    position, so the comparison includes the actual filter and draw geometry.
+    """
+    x0, y0 = float(rect[0]), float(rect[1])
+    x1, y1 = x0 + float(rect[2]), y0 + float(rect[3])
+    cx, cy = int(crop[0]), int(crop[1])
     stats = {k: {"char": 0, "vis": 0, "occ": 0} for k in ("head", "torso", "lap", "legs")}
-    w, h = canvas.size
-    ymin, ymax = max(0, int(y0)), min(h, int(round(y1)) + 1)
-    xmin, xmax = max(0, int(x0)), min(w, int(round(x1)) + 1)
+    w, h = scene.size
+    # `rect` and `crop` are in full-image coordinates; clamp the walk to both.
+    ymin, ymax = max(cy, int(y0)), min(cy + h, int(round(y1)) + 1)
+    xmin, xmax = max(cx, int(x0)), min(cx + w, int(round(x1)) + 1)
     for y in range(ymin, ymax):
         sy = int((y - y0) / scale) if scale else 0
         if sy < 0 or sy > 111:
             continue
         band = band_of_row(sy)
         for x in range(xmin, xmax):
-            cc = char_layer.getpixel((x, y))
-            if cc[3] < 32 or cc[:3] not in palette:
+            px, py = x - cx, y - cy
+            if px < 0 or py < 0 or px >= sprite.size[0] or py >= sprite.size[1]:
+                continue
+            r = sprite.getpixel((px, py))
+            if r[3] < CHAR_ALPHA or (r[0], r[1], r[2]) not in palette:
                 continue
             stats[band]["char"] += 1
-            pc = canvas.getpixel((x, y))
-            visible = pc[3] >= 32 and sum((int(pc[i]) - int(cc[i])) ** 2 for i in range(3)) <= 27
+            s = scene.getpixel((px, py))
+            visible = s[3] >= 32 and sum((int(s[i]) - int(r[i])) ** 2 for i in range(3)) <= PIXEL_TOLERANCE
             if visible:
                 stats[band]["vis"] += 1
             else:
@@ -300,23 +177,43 @@ def count_bands(canvas: Image.Image, char_layer: Image.Image, rect, palette) -> 
     return stats
 
 
-def check_one(cat: dict, seat: dict, preview_dir: Path | None) -> None:
-    sid = seat["id"]
-    hip = (float(seat["hip"][0]), float(seat["hip"][1]))
-    surface = seat.get("seat_surface")
+def check_one(geo: dict, render: dict, scene: Image.Image, sprite: Image.Image, preview_dir: Path | None) -> None:
+    sid = str(geo.get("id"))
+    hip = (float(geo["hip"][0]), float(geo["hip"][1]))
+    surface = geo.get("seat_surface")
     if not surface:
         fail(f"{sid}: missing seat_surface (furniture-derived seat mask)", sid)
         return
     if not sl.point_in_surface(hip[0], hip[1], surface):
-        fail(
-            f"{sid}: hip {hip} is not inside the furniture seat_surface {surface}",
-            sid,
-        )
+        fail(f"{sid}: hip {hip} is not inside the furniture seat_surface {surface}", sid)
 
-    canvas, char_layer, sprite, rect, frame, flip = composite_seat(cat, seat)
-    pal = sprite_palette(sprite)
-    stats = count_bands(canvas, char_layer, rect, pal)
+    for msg in geo.get("facing_errors") or []:
+        fail(str(msg), sid)
+    fg_name = geo.get("fg")
+    if fg_name:
+        if not geo.get("fg_exists"):
+            fail(f"{sid}: missing foreground overlay {fg_name}", sid)
+        else:
+            fg_size = geo.get("fg_size") or []
+            image_size = geo.get("image") or [0, 0]
+            if list(fg_size) != list(image_size[:2]):
+                fail(f"fg {fg_name} size {tuple(fg_size)} != canvas {tuple(image_size)}", sid)
 
+    geo_rect = geo.get("rect") or [0, 0, 0, 0]
+    rect = render.get("rect") or geo_rect
+    if max(abs(float(rect[i]) - float(geo_rect[i])) for i in range(4)) > RECT_TOLERANCE:
+        fail(f"{sid}: Godot draw rect {rect} differs from exported geometry rect {geo_rect}", sid)
+
+    palette = texture_palette(render.get("texture_path"))
+    if palette is None:
+        fail(f"{sid}: cannot read the palette of the texture the draw used ({render.get('texture_path')!r})", sid)
+        palette = set()
+    scale = float(geo.get("scale", 0.0) or 0.0)
+    if scale <= 0.0:
+        fail(f"{sid}: exported geometry has no draw scale", sid)
+        scale = float(rect[3]) / 112.0 if float(rect[3]) else 1.0
+    stats = count_bands(scene, sprite, rect, render.get("crop") or [0, 0], scale, palette)
+    frame = str(render.get("frame", ""))
     torso_vis = stats["torso"]["vis"]
     torso_char = stats["torso"]["char"]
     legs_vis = stats["legs"]["vis"]
@@ -326,13 +223,13 @@ def check_one(cat: dict, seat: dict, preview_dir: Path | None) -> None:
             f"(need >= {MIN_VISIBLE_TORSO}); frame={frame} bands={ {k: v['vis'] for k, v in stats.items()} }",
             sid,
         )
-    if legs_required(seat) and legs_vis < MIN_VISIBLE_LEGS:
+    if legs_required(geo) and legs_vis < MIN_VISIBLE_LEGS:
         fail(
             f"{sid}: only {legs_vis} visible legs-band pixels "
-            f"(need >= {MIN_VISIBLE_LEGS} for pose={seat.get('pose')}); frame={frame}",
+            f"(need >= {MIN_VISIBLE_LEGS} for pose={geo.get('pose')}); frame={frame}",
             sid,
         )
-    if seat.get("fg") and torso_char > 0:
+    if fg_name and torso_char > 0:
         occ = stats["torso"]["occ"] / torso_char
         if occ > MAX_TORSO_OCCLUSION:
             fail(
@@ -341,13 +238,11 @@ def check_one(cat: dict, seat: dict, preview_dir: Path | None) -> None:
                 sid,
             )
 
-    expected, source = derived_facing(cat, seat)
-    facing = str(seat.get("facing", "s"))
+    expected = geo.get("expected_facing")
+    source = str(geo.get("facing_source", ""))
+    facing = str(geo.get("facing", "s"))
     if expected is not None and facing != expected:
-        fail(
-            f"{sid}: catalog facing={facing} but furniture derives facing={expected} ({source})",
-            sid,
-        )
+        fail(f"{sid}: catalog facing={facing} but furniture derives facing={expected} ({source})", sid)
     check_facing = expected if expected is not None else facing
     frame_dir = frame_direction(frame)
     if check_facing in ("e", "w"):
@@ -369,87 +264,102 @@ def check_one(cat: dict, seat: dict, preview_dir: Path | None) -> None:
 
     if preview_dir is not None:
         preview_dir.mkdir(parents=True, exist_ok=True)
-        vis = canvas.convert("RGB")
+        vis = scene.convert("RGB")
         d = ImageDraw.Draw(vis)
-        _draw_surface(d, surface, (0, 255, 0))
-        hx, hy = int(round(hip[0])), int(round(hip[1]))
+        _draw_surface(d, surface, (0, 255, 0), (int(render.get("crop", [0, 0])[0]), int(render.get("crop", [0, 0])[1])))
+        hx = int(round(hip[0])) - int(render.get("crop", [0, 0])[0])
+        hy = int(round(hip[1])) - int(render.get("crop", [0, 0])[1])
         d.ellipse([hx - 2, hy - 2, hx + 2, hy + 2], fill=(255, 255, 0))
-        box = gallery_crop_box(canvas.size, rect)
-        crop = vis.crop(box)
-        crop.resize((crop.size[0] * 2, crop.size[1] * 2), Image.Resampling.NEAREST).save(preview_dir / f"{sid}.png")
+        crop = vis.resize((vis.size[0] * 2, vis.size[1] * 2), Image.Resampling.NEAREST)
+        crop.save(preview_dir / f"{sid}.png")
 
 
-def _draw_surface(d: ImageDraw.ImageDraw, surface: dict, color) -> None:
+def _draw_surface(d: ImageDraw.ImageDraw, surface: dict, color, origin: tuple[int, int]) -> None:
+    ox, oy = origin
     typ = surface.get("type")
     if typ == "rect":
         x0, y0, x1, y1 = surface["xyxy"]
-        d.rectangle([x0, y0, x1, y1], outline=color)
+        d.rectangle([x0 - ox, y0 - oy, x1 - ox, y1 - oy], outline=color)
     elif typ == "polygon":
-        d.polygon([tuple(p) for p in surface["points"]], outline=color)
-
-
-def load_catalog(path: Path | None) -> dict:
-    if path is None:
-        return sl.load_catalog()
-    return json.loads(Path(path).read_text())
-
-
-def merge_surfaces(seats: list[dict], surfaces_from: Path) -> None:
-    src = json.loads(Path(surfaces_from).read_text())
-    by_id = {s["id"]: s for s in src["seats"]}
-    for s in seats:
-        other = by_id.get(s["id"])
-        if other and other.get("seat_surface"):
-            s["seat_surface"] = other["seat_surface"]
-            if other.get("legs_hidden"):
-                s["legs_hidden"] = other["legs_hidden"]
+        d.polygon([(x - ox, y - oy) for x, y in surface["points"]], outline=color)
 
 
 def main() -> int:
     FAIL.clear()
     FAIL_IDS.clear()
     ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--dir",
+        type=Path,
+        default=Path(os.environ.get("LESSVILLE_SEAT_DIR") or "out/seats"),
+        help="directory written by export_seat_geometry.gd and render_seats.gd",
+    )
     ap.add_argument("--preview-dir", type=Path, default=None)
     ap.add_argument("--only", default="", help="comma-separated seat ids to check")
-    ap.add_argument("--catalog", type=Path, default=None, help="seats.json to use (default: work/config/seats.json)")
-    ap.add_argument("--assets-root", type=Path, default=None, help="project root for backgrounds, sprites, overlays")
-    ap.add_argument(
-        "--surfaces-from",
-        type=Path,
-        default=None,
-        help="another seats.json from which to take seat_surface / legs_hidden by id",
-    )
     args = ap.parse_args()
-    if args.assets_root is not None:
-        sl.ROOT = Path(args.assets_root)
-        sl.CATALOG_PATH = sl.ROOT / "config" / "seats.json"
-        sl.CHAR_DIR = sl.ROOT / "assets" / "game" / "characters"
-        sl.LOC_DIR = sl.ROOT / "assets" / "game" / "locations"
-        sl.FG_DIR = sl.ROOT / "assets" / "game" / "seats" / "fg"
-
-    cat = load_catalog(args.catalog)
-    seats = cat["seats"]
-    if args.surfaces_from:
-        merge_surfaces(seats, args.surfaces_from)
+    seq_dir = args.dir
+    geo_path = seq_dir / "seat-geometry.json"
+    render_path = seq_dir / "seat-render.json"
+    if not geo_path.exists() or not render_path.exists():
+        fail(
+            f"seat capture directory {seq_dir} is missing seat-geometry.json or seat-render.json; "
+            "run tools/export_seat_geometry.gd and tools/render_seats.gd first"
+        )
+        print(f"FAIL: {len(FAIL)} problems: seat captures are missing")
+        return 1
+    cat = load_json(geo_path)
+    render = load_json(render_path)
+    geo_seats = cat.get("seats") or {}
+    rendered = render.get("seats") or {}
+    ids = sorted(geo_seats)
     if args.only:
         want = {s.strip() for s in args.only.split(",") if s.strip()}
-        seats = [s for s in seats if s["id"] in want]
-    if len(seats) < 10 and not args.only:
+        ids = [sid for sid in ids if sid in want]
+    if len(ids) < 10 and not args.only:
         fail("catalog has too few seats")
-    ids = [s["id"] for s in seats]
-    if len(ids) != len(set(ids)):
-        fail("duplicate seat ids")
-    for s in seats:
-        check_one(cat, s, args.preview_dir)
+    # JSON is keyed by id, so a duplicate collides before this point; the
+    # exporter rejects duplicates. Here, check the representation is intact.
+    for key, geo in geo_seats.items():
+        if not isinstance(geo, dict) or str(geo.get("id")) != str(key):
+            fail(f"seat-geometry.json entry {key!r} is missing or carries a different id")
+        if not isinstance(geo.get("rect"), list) or len(geo["rect"]) != 4:
+            fail(f"seat-geometry.json {key} rect is not [x, y, w, h]")
+        if not isinstance(geo.get("image"), list) or len(geo["image"]) != 2:
+            fail(f"seat-geometry.json {key} image is not [width, height]")
+    missing = [sid for sid in ids if sid not in rendered]
+    if missing:
+        fail(f"no Godot render for seats: {', '.join(missing)}")
+    for sid in ids:
+        geo = geo_seats.get(sid)
+        rec = rendered.get(sid)
+        if not geo or not rec:
+            continue
+        if rec.get("error"):
+            fail(f"{sid}: Godot render failed: {rec.get('error')}", sid)
+            continue
+        if (
+            not isinstance(rec.get("rect"), list)
+            or len(rec["rect"]) != 4
+            or not isinstance(rec.get("crop"), list)
+            or len(rec["crop"]) != 4
+        ):
+            fail(f"{sid}: seat-render.json rect/crop is not [x, y, w, h]", sid)
+            continue
+        scene_path = seq_dir / f"{sid}.png"
+        sprite_path = seq_dir / f"{sid}.sprite.png"
+        if not scene_path.exists() or not sprite_path.exists():
+            fail(f"{sid}: rendered crops are missing ({scene_path.name}, {sprite_path.name})", sid)
+            continue
+        check_one(geo, rec, Image.open(scene_path).convert("RGBA"), Image.open(sprite_path).convert("RGBA"), args.preview_dir)
     if not args.only:
-        have = {s["location"] for s in seats}
+        have = {str(g.get("location")) for g in geo_seats.values()}
         for loc in ["office", "home", "cafe", "school", "bus", "gym", "trail", "town"]:
             if loc not in have:
                 fail(f"no seats catalogued for {loc}")
     if not FAIL:
         print(
-            f"PASS: {len(seats)} seats, seat-surface, visible torso"
-            + ("/legs" if any(legs_required(s) for s in seats) else "")
+            f"PASS: {len(ids)} seats, seat-surface, visible torso"
+            + ("/legs" if any(legs_required(geo_seats[sid]) for sid in ids) else "")
             + ", occlusion and furniture-derived facing checks ok"
         )
         return 0

@@ -150,5 +150,6 @@
     65292
   ],
   "corpus": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~…。下仍以到加动可启在失度待戏或新暂未正游的看等继续试请败载进重，",
-  "generator": "scripts/build-game-loader-fonts.py (fontTools); Puzzle uses its tools/prepare_web.py"
+  "generator": "scripts/build-game-loader-fonts.py (fontTools); Puzzle uses its tools/prepare_web.py",
+  "note": "Historical upstream font-generation record. Neither generator path belongs to the Lessville tree; the current Web preset uses web/loading.html."
 }

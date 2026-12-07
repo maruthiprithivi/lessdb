@@ -1,6 +1,17 @@
 {
   "schema": "manus.game.release/v1",
   "engineVersion": "4.7.2.stable.official.ed1daf0bf",
+  "retired": true,
+  "note": "Frozen Manus release built before slice 2; it does not verify the current tree. The inputs.entries list includes paths retired in slice 2 and a build marker absent from the source checkout. Regenerate this record from the Godot gate and export, or remove it, when cutting the next release.",
+  "retiredInputPaths": [
+    "package.json",
+    "scripts/manus/runtime-command.cjs",
+    "tools/verify.sh",
+    "tools/verify_clean_scaffold.sh"
+  ],
+  "otherUnavailableInputPaths": [
+    "build/.gdignore"
+  ],
   "inputs": {
     "objectFormat": "sha1",
     "tree": "b9425db167b2740835d90627595c83eac48bca65",

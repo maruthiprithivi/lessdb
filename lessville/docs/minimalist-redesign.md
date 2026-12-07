@@ -1,5 +1,7 @@
 # Generic Game Template — Precision Play
 
+Historical redesign record for the upstream maze game. Paths and verification results below describe that starter, not the current Lessville tree. Use [Lessville developer commands](DEV-COMMANDS.md) to verify this checkout.
+
 ## Concept proposal
 
 Replace the storybook picnic with a minimalist precision arcade. A graphite
