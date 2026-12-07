@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -13,8 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import seatlib as sl
 from check_seat_render import blit_sprite, apply_fg, load_bg
 
-DEFAULT_OUT = Path("/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step1-r3")
-BEFORE_GALLERY = Path("/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step1-r2")
+DEFAULT_OUT = Path("out/gallery-step1-r3")
+BEFORE_GALLERY = Path(os.environ.get("LESSVILLE_SEAT_BEFORE_DIR") or "out/gallery-step1-r2")
 FIXED_SEATS = [
     "town.cafe.table_b",
     "home.dining.east",
@@ -216,7 +217,7 @@ def main() -> int:
     index_lines = []
     index_lines.append("# BL-0148 step 1 gallery r3 — seat anchors and z-order")
     index_lines.append("")
-    index_lines.append("For Chief of Staff review under G4. The builder does not self-certify these visuals.")
+    index_lines.append("For independent G4 review. This gallery does not self-certify the visuals.")
     index_lines.append("client-v1 remains **HELD**. No deploy. This gallery is seating only (acceptance point 1).")
     index_lines.append("")
     index_lines.append("Composites use the same location backgrounds, character sprites, hip row (78 of 112),")
@@ -327,7 +328,7 @@ def main() -> int:
         index_lines.append("")
 
     # Compare the original defect crop if present
-    before = Path("/workspace/shared/ai-hq/results/lessdb/evidence/BL-0132/screenshots/client-local/after/110-1752_office.png")
+    before = Path(os.environ.get("LESSVILLE_SEAT_BEFORE_SHOT") or "out/before/110-1752_office.png")
     if before.exists():
         cmp = OUT / "compare"
         cmp.mkdir(exist_ok=True)
@@ -343,7 +344,7 @@ def main() -> int:
 
     index_lines.append("## Automated check")
     index_lines.append("")
-    index_lines.append("`tools/check_seat_render.py` (furniture-derived seat_surface, visible torso and legs bands, overlay occlusion cap, side-frame facing) is part of the Godot test suite and fails the build on any violation. This gallery is for Chief of Staff review; it is not a self-certification.")
+    index_lines.append("`tools/check_seat_render.py` (furniture-derived seat_surface, visible torso and legs bands, overlay occlusion cap, side-frame facing) is part of the Godot test suite and fails the build on any violation. This gallery is for independent review.")
     index_lines.append("")
     (OUT / "index.md").write_text("\n".join(index_lines) + "\n")
     print(f"wrote gallery under {OUT}")

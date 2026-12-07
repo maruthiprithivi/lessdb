@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import seatlib as sl
 
-DEFAULT_OUT = Path("/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step1-r3/surfaces")
+DEFAULT_OUT = Path("out/gallery-step1-r3/surfaces")
 
 
 def loc_image(name: str) -> Image.Image:

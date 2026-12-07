@@ -288,7 +288,7 @@ and the end of service. Existing delays beyond the scheduler lookback are not so
 
 ### Verification and evidence
 
-Evidence root: `/Users/maruthi/oasis/less/outputs/lessville-live`.
+Evidence root: `<workspace>/less/outputs/lessville-live`.
 
 - `continuation-final-godot-tests.log`: **one failure out of 390 checks**, plus
   four existing expected office-art failures. Seed 7: 23,400 ticks, 15 walkers,
@@ -371,7 +371,7 @@ radius, population, navigation geometry or existing dense oracle was relaxed.
 
 The reviewer ran the final source and supplied these logs, which were read directly
 for this documentation update. They are preserved under the local evidence root
-`/Users/maruthi/oasis/less/outputs/lessville-live`, outside source control:
+`<workspace>/less/outputs/lessville-live`, outside source control:
 
 | Evidence | Configuration | Result |
 |---|---|---|
@@ -440,8 +440,8 @@ before rollout; the local native rehearsal does not validate those edge changes.
 
 ### Operator credential handoff and edge reconciliation
 
-The release operator searched `/Users/maruthi/oasis/less/secrets` and sibling
-`/Users/maruthi/orca/workspaces/less/performance_improvement/secrets`, plus
+The release operator searched `<workspace>/less/secrets` and sibling
+`<workspace>/less/performance_improvement/secrets`, plus
 `main`/`origin/main` versions of `.sops.yaml` and `example.enc.yaml`. Compared
 hashes matched and only placeholders were present; the nested Lessville checkout
 had no credential bundle. The source actually used is the existing Wrangler OAuth

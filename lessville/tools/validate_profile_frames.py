@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
-CHAR_DIR = Path("/workspace/lessville-godot-src/work/assets/game/characters")
+CHAR_DIR = Path(__file__).resolve().parents[1] / "assets/game/characters"
 IDS = ["maya", "sam", "lin", "ama", "bo"]
 KINDS = ["seat_e", "seat_w", "type_e", "type_w"]
 REQUIRED = [f"{i}_{k}.png" for i in IDS for k in KINDS]

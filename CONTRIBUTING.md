@@ -10,7 +10,7 @@ Install Git, a native linker/build toolchain, and rustup. The repository pins
 Rust 1.96 with rustfmt and Clippy. Python 3 builds the static website; Node 22
 runs its dependency-free star-counter tests. Run builds/tests on your isolated
 Linux development or CI host, with throwaway data directories. The project’s
-maintainer uses Optimus rather than the local Mac for validation.
+maintainer validates on a dedicated Linux build machine rather than a local laptop.
 
 ```sh
 git clone https://lessdb.dev/.git
