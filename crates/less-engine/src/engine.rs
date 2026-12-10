@@ -83,6 +83,17 @@ pub struct TableStats {
     pub disk_bytes: u64,
 }
 
+/// Column definition for `ALTER TABLE … ADD COLUMN`.
+#[derive(Debug, Clone)]
+pub struct AddColumn {
+    pub ty: TypeSpec,
+    /// `NOT NULL`: rows must provide a value for the column.
+    pub nullable: bool,
+    /// `DEFAULT <literal>`: raw literal text (already unquoted for strings),
+    /// cast to `ty` for the back-fill and for INSERTs that omit the column.
+    pub default: Option<String>,
+}
+
 /// The LessDB engine.
 ///
 /// **Compute/storage separation**: the engine is a compute node. Durable
@@ -423,6 +434,17 @@ impl LessEngine {
     pub fn insert(&self, table: &str, batch: RecordBatch) -> Result<usize> {
         let def = self.table(table)?;
         let batch = align_batch(&def.arrow_schema(), batch)?;
+        // NOT NULL is enforced for columns added with `ADD COLUMN … NOT
+        // NULL`; pre-existing NOT NULL columns are reported but not
+        // enforced yet (enabling that is a separate, wider change).
+        for (i, field) in def.schema.fields.iter().enumerate() {
+            if field.enforce_not_null && batch.column(i).null_count() > 0 {
+                return Err(LessError::Engine(format!(
+                    "column '{}' is NOT NULL: NULL values are not allowed",
+                    field.name
+                )));
+            }
+        }
         let rows = batch.num_rows();
         if rows == 0 {
             return Ok(0);
@@ -592,12 +614,13 @@ impl LessEngine {
         Ok(deleted)
     }
 
-    /// `ALTER TABLE … ADD COLUMN <name> <type>`: extend the schema and
-    /// rewrite every part with the new column filled with a default
-    /// (NULL for nullable types, 0/empty otherwise). Buffered rows are
-    /// flushed first. Returns the new column count.
-    pub fn alter_add_column(&self, table: &str, name: &str, ty: TypeSpec) -> Result<usize> {
-        self.alter_schema(table, name, Some(ty))
+    /// `ALTER TABLE … ADD COLUMN <name> <type> [DEFAULT <lit>] [NOT NULL]`:
+    /// extend the schema and rewrite every part with the new column filled
+    /// with the DEFAULT literal (or NULL when there is none). A NOT NULL
+    /// column without a DEFAULT cannot be added to a non-empty table.
+    /// Buffered rows are flushed first. Returns the new column count.
+    pub fn alter_add_column(&self, table: &str, name: &str, col: AddColumn) -> Result<usize> {
+        self.alter_schema(table, name, Some(col))
     }
 
     /// `ALTER TABLE … DROP COLUMN <name>`: drop a column from the schema
@@ -607,7 +630,7 @@ impl LessEngine {
         self.alter_schema(table, name, None)
     }
 
-    fn alter_schema(&self, table: &str, name: &str, ty: Option<TypeSpec>) -> Result<usize> {
+    fn alter_schema(&self, table: &str, name: &str, add: Option<AddColumn>) -> Result<usize> {
         let mut def = self.table(table)?;
         self.flush(table)?;
         if def.sort_key.iter().any(|c| c == name) || def.unique.iter().any(|c| c == name) {
@@ -616,13 +639,32 @@ impl LessEngine {
             )));
         }
         let old_schema = def.arrow_schema();
-        let new_fields: Vec<FieldSpec> = match &ty {
-            Some(t) => {
+        let new_fields: Vec<FieldSpec> = match &add {
+            Some(col) => {
                 if def.schema.fields.iter().any(|f| f.name == name) {
                     return Err(LessError::Engine(format!("column '{name}' already exists")));
                 }
+                // Validate the DEFAULT before touching any part: a literal
+                // that cannot be cast must leave the schema unchanged.
+                if let Some(lit) = &col.default {
+                    default_array(&col.ty, Some(lit), 1)?;
+                }
+                if !col.nullable && col.default.is_none() {
+                    let rows: u64 = self.parts(table)?.iter().map(|p| p.meta.row_count).sum();
+                    if rows > 0 {
+                        return Err(LessError::Engine(format!(
+                            "cannot add NOT NULL column '{name}' without a DEFAULT to \
+                             non-empty table '{table}' ({rows} rows); add DEFAULT <value> \
+                             or drop NOT NULL"
+                        )));
+                    }
+                }
+                let mut field = FieldSpec::new(name, col.ty.clone());
+                field.nullable = col.nullable;
+                field.default = col.default.clone();
+                field.enforce_not_null = !col.nullable;
                 let mut fields = def.schema.fields.clone();
-                fields.push(FieldSpec::new(name, t.clone()));
+                fields.push(field);
                 fields
             }
             None => {
@@ -642,7 +684,7 @@ impl LessEngine {
             let batches = read_part(&dir, None)?;
             let rewritten: Vec<RecordBatch> = batches
                 .into_iter()
-                .map(|b| alter_batch(&old_schema, &new_schema, &b, &ty))
+                .map(|b| alter_batch(&old_schema, &new_schema, &b, add.as_ref()))
                 .collect::<Result<_>>()?;
             let mut opts = self.write_options(&def)?;
             opts.level = part_level(&meta);
@@ -1187,52 +1229,63 @@ pub fn align_batch(table_schema: &Schema, batch: RecordBatch) -> Result<RecordBa
 }
 
 /// Project `batch` (written against `old`) onto `new`, adding the new
-/// column with a type-appropriate default when `ty` is Some, or dropping
-/// the column when `ty` is None.
+/// column filled with `add`'s DEFAULT (or NULL) when `add` is Some, or
+/// dropping the column when it is None.
 fn alter_batch(
     old: &Arc<Schema>,
     new: &Arc<Schema>,
     batch: &RecordBatch,
-    ty: &Option<TypeSpec>,
+    add: Option<&AddColumn>,
 ) -> Result<RecordBatch> {
     let mut cols: Vec<Arc<dyn arrow::array::Array>> = Vec::new();
     for f in new.fields() {
         if let Ok(i) = old.index_of(f.name().as_str()) {
             cols.push(batch.column(i).clone());
-        } else if let Some(t) = ty {
-            cols.push(default_array(t, batch.num_rows())?);
+        } else if let Some(col) = add {
+            cols.push(default_array(
+                &col.ty,
+                col.default.as_deref(),
+                batch.num_rows(),
+            )?);
         }
     }
     Ok(RecordBatch::try_new(new.clone(), cols)?)
 }
 
-/// A default-filled array for a freshly added column.
-fn default_array(ty: &TypeSpec, len: usize) -> Result<Arc<dyn arrow::array::Array>> {
-    use arrow::array::{
-        BooleanArray, Date32Array, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array,
-        StringArray, TimestampMillisecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+/// An array of `len` copies of a column DEFAULT literal, cast to the
+/// column's Arrow type — or `len` NULLs when there is no default. Used for
+/// the `ALTER TABLE … ADD COLUMN` back-fill and to build the default
+/// expression INSERTs use for omitted columns.
+pub fn default_array(
+    ty: &TypeSpec,
+    default: Option<&str>,
+    len: usize,
+) -> Result<Arc<dyn arrow::array::Array>> {
+    use arrow::array::{StringArray, new_null_array};
+    let data_type = ty.to_arrow();
+    let Some(lit) = default else {
+        return Ok(new_null_array(&data_type, len));
     };
-    Ok(match ty {
-        TypeSpec::Int8 => Arc::new(Int8Array::from(vec![0i8; len])),
-        TypeSpec::Int16 => Arc::new(Int16Array::from(vec![0i16; len])),
-        TypeSpec::Int32 => Arc::new(Int32Array::from(vec![0i32; len])),
-        TypeSpec::Int64 => Arc::new(Int64Array::from(vec![0i64; len])),
-        TypeSpec::UInt8 => Arc::new(UInt8Array::from(vec![0u8; len])),
-        TypeSpec::UInt16 => Arc::new(UInt16Array::from(vec![0u16; len])),
-        TypeSpec::UInt32 => Arc::new(UInt32Array::from(vec![0u32; len])),
-        TypeSpec::UInt64 => Arc::new(UInt64Array::from(vec![0u64; len])),
-        TypeSpec::Float32 => Arc::new(arrow::array::Float32Array::from(vec![0f32; len])),
-        TypeSpec::Float64 => Arc::new(Float64Array::from(vec![0f64; len])),
-        TypeSpec::Bool => Arc::new(BooleanArray::from(vec![false; len])),
-        TypeSpec::Utf8 => Arc::new(StringArray::from(vec![""; len])),
-        TypeSpec::Date32 => Arc::new(Date32Array::from(vec![0i32; len])),
-        TypeSpec::TimestampMs => Arc::new(TimestampMillisecondArray::from(vec![0i64; len])),
-        other => {
-            return Err(LessError::Engine(format!(
-                "ALTER ADD COLUMN: no default for type {other:?} yet — use Int64/Float64/Utf8/…"
-            )));
-        }
-    })
+    let bad_cast = |e: arrow::error::ArrowError| {
+        LessError::Engine(format!(
+            "DEFAULT {lit:?} cannot be cast to {}: {e}",
+            ty.name()
+        ))
+    };
+    // Validate even for an empty batch so a bad literal never reaches the
+    // catalog (and therefore never fails later INSERTs). Strict casting:
+    // arrow's default "safe" mode would turn a bad literal into NULL.
+    let opts = arrow::compute::CastOptions {
+        safe: false,
+        ..Default::default()
+    };
+    arrow::compute::cast_with_options(&StringArray::from(vec![lit]), &data_type, &opts)
+        .map_err(bad_cast)?;
+    if len == 0 {
+        return Ok(new_null_array(&data_type, len));
+    }
+    let values = StringArray::from(vec![lit; len]);
+    arrow::compute::cast_with_options(&values, &data_type, &opts).map_err(bad_cast)
 }
 
 #[cfg(test)]

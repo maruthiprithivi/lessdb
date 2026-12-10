@@ -13,6 +13,6 @@ mod merge;
 mod part;
 mod wal;
 
-pub use engine::{LessEngine, TableStats, align_batch};
+pub use engine::{AddColumn, LessEngine, TableStats, align_batch, default_array};
 pub use merge::merge_all;
 pub use part::{DataPart, PartLocation};

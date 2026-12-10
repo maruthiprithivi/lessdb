@@ -256,7 +256,7 @@ impl LessSession {
                 table.clone(),
                 def,
                 schema,
-            ));
+            )?);
             let _ = self.ctx.deregister_table(&table);
             self.ctx.register_table(&table, provider).map_err(|e| {
                 LessError::Query(format!("failed to register table '{table}': {e}"))
@@ -478,23 +478,18 @@ impl LessSession {
                             .into(),
                     )));
                 }
-                // Trailing modifiers (DEFAULT …, NOT NULL, CODEC …) are
-                // accepted but not yet enforced — parse the leading type.
-                let ty = match less_catalog::TypeSpec::parse(ty_str) {
-                    Ok(t) => t,
-                    Err(_) => {
-                        let first = ty_str.split_whitespace().next().unwrap_or_default();
-                        match less_catalog::TypeSpec::parse(first) {
-                            Ok(t) => t,
-                            Err(e) => {
-                                return Some(Err(LessError::Query(format!(
-                                    "ALTER TABLE {name} ADD COLUMN {col}: {e}"
-                                ))));
-                            }
-                        }
+                // `<type> [DEFAULT <literal>] [NOT NULL] [CODEC …]`:
+                // DEFAULT and NOT NULL are enforced; unknown trailing
+                // modifiers (CODEC, …) stay accepted and ignored.
+                let add = match parse_add_column(ty_str) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        return Some(Err(LessError::Query(format!(
+                            "ALTER TABLE {name} ADD COLUMN {col}: {e}"
+                        ))));
                     }
                 };
-                match self.engine.alter_add_column(&name, &col, ty) {
+                match self.engine.alter_add_column(&name, &col, add) {
                     Ok(n) => {
                         if let Err(e) = self.refresh_async().await {
                             return Some(Err(e));
@@ -690,7 +685,7 @@ impl LessSession {
             .iter()
             .map(|f| def.sort_key.contains(&f.name))
             .collect();
-        let nulls: Vec<bool> = vec![false; names.len()];
+        let nulls: Vec<bool> = def.schema.fields.iter().map(|f| f.nullable).collect();
         let batch = RecordBatch::try_new(
             A::new(Schema::new(vec![
                 Field::new("column_name", DataType::Utf8, false),
@@ -1248,6 +1243,151 @@ fn split_top_level(s: &str) -> Vec<String> {
         out.push(cur.trim().to_string());
     }
     out
+}
+
+/// Parse the `<type> [modifiers…]` tail of `ALTER TABLE … ADD COLUMN`.
+///
+/// Recognised modifiers: `DEFAULT <literal>` (numbers, booleans and quoted
+/// strings; `DEFAULT NULL` means no default) and `NOT NULL` / `NULL`.
+/// Unknown trailing modifiers (`CODEC(…)`, …) are accepted and ignored.
+fn parse_add_column(rest: &str) -> Result<less_engine::AddColumn> {
+    let (ty, modifiers) = split_type(rest)?;
+    let mut nullable = true;
+    let mut default = None;
+    let mut words = Modifiers::new(modifiers);
+    while let Some(word) = words.next_word() {
+        if word.eq_ignore_ascii_case("DEFAULT") {
+            let lit = words
+                .next_literal()?
+                .ok_or_else(|| LessError::Query("DEFAULT needs a literal value".into()))?;
+            default = if lit.eq_ignore_ascii_case("NULL") {
+                None
+            } else {
+                Some(lit)
+            };
+        } else if word.eq_ignore_ascii_case("NOT") {
+            if words
+                .peek_word()
+                .is_some_and(|w| w.eq_ignore_ascii_case("NULL"))
+            {
+                words.next_word();
+            }
+            nullable = false;
+        } else if word.eq_ignore_ascii_case("NULL") {
+            nullable = true;
+        }
+        // CODEC(…) and any other unknown modifier: accepted and ignored.
+    }
+    Ok(less_engine::AddColumn {
+        ty,
+        nullable,
+        default,
+    })
+}
+
+/// Split `<type> [modifiers…]` at the longest leading text that parses as a
+/// [`less_catalog::TypeSpec`], so types with inner spaces keep them
+/// (`Decimal(18, 2) NOT NULL`).
+fn split_type(rest: &str) -> Result<(less_catalog::TypeSpec, &str)> {
+    // Byte offsets of whitespace at paren depth 0 (outside quotes).
+    let mut cuts = vec![];
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    for (i, c) in rest.char_indices() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '\'' | '"' => quote = Some(c),
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            c if c.is_whitespace() && depth == 0 => cuts.push(i),
+            _ => {}
+        }
+    }
+    let mut end = rest.len();
+    loop {
+        if let Ok(ty) = less_catalog::TypeSpec::parse(rest[..end].trim()) {
+            return Ok((ty, rest[end..].trim()));
+        }
+        match cuts.iter().rev().find(|&&c| c < end) {
+            Some(&c) => end = c,
+            None => break,
+        }
+    }
+    // No prefix parsed: report the leading token's error, as before.
+    let first = rest.split_whitespace().next().unwrap_or_default();
+    less_catalog::TypeSpec::parse(first).map(|ty| (ty, rest[first.len()..].trim()))
+}
+
+/// Whitespace-separated words with quote-aware literal scanning, used for
+/// the trailing modifiers of `ALTER TABLE … ADD COLUMN`.
+struct Modifiers<'a> {
+    text: &'a str,
+    pos: usize,
+}
+
+impl<'a> Modifiers<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, pos: 0 }
+    }
+
+    fn skip_ws(&mut self) {
+        let rest = &self.text[self.pos..];
+        self.pos += rest.len() - rest.trim_start().len();
+    }
+
+    fn peek_word(&mut self) -> Option<&'a str> {
+        self.skip_ws();
+        let rest = &self.text[self.pos..];
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        Some(&rest[..end])
+    }
+
+    fn next_word(&mut self) -> Option<&'a str> {
+        let word = self.peek_word()?;
+        self.pos += word.len();
+        Some(word)
+    }
+
+    /// The next DEFAULT literal: a quoted string (single or double quotes,
+    /// a doubled quote escaping itself) or a bare word such as `-5`/`true`.
+    fn next_literal(&mut self) -> Result<Option<String>> {
+        self.skip_ws();
+        let rest = &self.text[self.pos..];
+        let Some(first) = rest.chars().next() else {
+            return Ok(None);
+        };
+        if first == '\'' || first == '"' {
+            let mut value = String::new();
+            let mut chars = rest.char_indices().skip(1).peekable();
+            while let Some((i, c)) = chars.next() {
+                if c == first {
+                    if chars.peek().is_some_and(|(_, next)| *next == first) {
+                        chars.next();
+                        value.push(first);
+                        continue;
+                    }
+                    self.pos += i + first.len_utf8();
+                    return Ok(Some(value));
+                }
+                value.push(c);
+            }
+            return Err(LessError::Query(format!(
+                "unterminated string literal in DEFAULT ({rest})"
+            )));
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let value = rest[..end].to_string();
+        self.pos += end;
+        Ok(Some(value))
+    }
 }
 
 #[cfg(test)]

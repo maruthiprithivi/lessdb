@@ -121,10 +121,20 @@ async fn alter_table_add_and_drop_column() {
         "Float64"
     );
 
-    // ADD COLUMN with a trailing DEFAULT modifier is accepted (modifier
-    // not yet enforced, type parsed)
+    // ADD COLUMN with a trailing DEFAULT modifier stores the default (the
+    // table is empty here, so there is nothing to back-fill).
     let out = first_col(&s, "ALTER TABLE events ADD COLUMN n Int64 DEFAULT 0").await;
     assert_eq!(out, vec!["added column 'n' to 'events' (5 columns)"]);
+    assert_eq!(
+        _e.table("events")
+            .unwrap()
+            .schema
+            .field("n")
+            .unwrap()
+            .default
+            .as_deref(),
+        Some("0")
+    );
 
     // duplicate column → clear error
     let err = s
