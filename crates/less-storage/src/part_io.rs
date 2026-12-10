@@ -220,10 +220,12 @@ pub fn write_part_sorted(
         None => runs.iter().map(|_| Vec::new()).collect(),
     };
 
-    // Heap merge: smallest sort key first. With no sort key the runs are
-    // processed in arrival order (each run's rows seeded in order).
-    /// Ordering over optional sort keys; `None` (no sort key) ranks above
-    /// everything so those runs drain in an arbitrary but complete order.
+    // Heap merge: smallest sort key first. Exactly one cursor per run is
+    // seeded; every pop emits that run's current row and pushes its next
+    // row, so each input row is emitted exactly once.
+    /// Ordering over optional sort keys; `None` (no sort key) compares equal
+    /// to everything, so runs without a sort key drain in an arbitrary but
+    /// complete order.
     fn key_ord(
         a: &Option<arrow::row::OwnedRow>,
         b: &Option<arrow::row::OwnedRow>,
@@ -254,21 +256,16 @@ pub fn write_part_sorted(
     }
     let mut heap = std::collections::BinaryHeap::new();
     for (run, keys) in sort_keys.iter().enumerate() {
-        if keys.is_empty() {
-            for pos in 0..runs[run].num_rows() {
-                heap.push(Cursor {
-                    key: None,
-                    run,
-                    pos,
-                });
-            }
-        } else if let Some(key) = keys.first() {
-            heap.push(Cursor {
-                key: Some(key.clone()),
-                run,
-                pos: 0,
-            });
+        if runs[run].num_rows() == 0 {
+            continue;
         }
+        // `keys` is empty without a sort key, which seeds the run's first
+        // row with a `None` key; the drain loop advances it from there.
+        heap.push(Cursor {
+            key: keys.first().cloned(),
+            run,
+            pos: 0,
+        });
     }
 
     // Stream merged chunks into a temp parquet file; rename into place at
@@ -724,6 +721,57 @@ mod tests {
         assert_eq!(metas.len(), 2);
         assert_eq!(metas[0].1.name, a.name);
         assert_eq!(metas[1].1.name, b.name);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `write_part_sorted` without a sort key must emit every input row
+    /// exactly once: one cursor per run is seeded and each pop advances it,
+    /// so runs are never re-seeded while they still have rows pending.
+    #[test]
+    fn sorted_merge_without_sort_key_keeps_every_row_once() {
+        let dir = std::env::temp_dir().join(format!("less-test-{}", uuid::Uuid::new_v4()));
+        let parts = dir.join("parts");
+        std::fs::create_dir_all(&parts).unwrap();
+        let schema = schema();
+        let run = |start: i64, rows: usize| {
+            let ids: Vec<i64> = (start..start + rows as i64).collect();
+            let cities: Vec<String> = ids.iter().map(|i| format!("c{i}")).collect();
+            let cities: Vec<&str> = cities.iter().map(String::as_str).collect();
+            let amounts: Vec<f64> = ids.iter().map(|i| *i as f64).collect();
+            RecordBatch::try_new(
+                schema.clone(),
+                vec![
+                    Arc::new(Int64Array::from(ids)),
+                    Arc::new(StringArray::from(cities)),
+                    Arc::new(Float64Array::from(amounts)),
+                ],
+            )
+            .unwrap()
+        };
+
+        let meta = write_part_sorted(
+            &parts,
+            "t",
+            &schema,
+            vec![run(0, 8), run(100, 7), run(200, 1)],
+            &WriteOptions::new(Compression::Lz4),
+        )
+        .unwrap();
+        assert_eq!(meta.row_count, 16);
+
+        let read = read_part(&parts.join(&meta.name), None).unwrap();
+        let mut ids: Vec<i64> = read
+            .iter()
+            .flat_map(|b| {
+                let arr = b.column(0).as_any().downcast_ref::<Int64Array>().unwrap();
+                (0..arr.len()).map(|i| arr.value(i)).collect::<Vec<_>>()
+            })
+            .collect();
+        ids.sort_unstable();
+        let mut expected: Vec<i64> = (0..8).chain(100..107).chain(200..201).collect();
+        expected.sort_unstable();
+        assert_eq!(ids, expected);
+
         std::fs::remove_dir_all(&dir).ok();
     }
 
