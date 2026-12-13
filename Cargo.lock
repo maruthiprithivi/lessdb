@@ -3489,6 +3489,7 @@ version = "0.6.0"
 dependencies = [
  "arrow 59.2.0",
  "async-trait",
+ "bytes",
  "chrono",
  "datafusion",
  "datafusion-datasource",

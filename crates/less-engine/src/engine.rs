@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use arrow::array::BooleanArray;
-use arrow::datatypes::Schema;
+use arrow::datatypes::{DataType, Schema};
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
 
@@ -484,6 +484,18 @@ impl LessEngine {
         self.buffers.lock().unwrap().values().map(|b| b.rows).sum()
     }
 
+    fn row_count(&self, table: &str) -> Result<u64> {
+        let buffered = self
+            .buffers
+            .lock()
+            .unwrap()
+            .get(table)
+            .map_or(0, |b| b.rows as u64);
+        Ok(self.parts(table)?.iter().fold(buffered, |rows, part| {
+            rows.saturating_add(part.meta.row_count)
+        }))
+    }
+
     /// Flush a table's in-memory buffer into a new immutable part.
     /// Returns the new part's metadata, or `None` if the buffer was empty.
     pub fn flush(&self, table: &str) -> Result<Option<PartMeta>> {
@@ -618,7 +630,8 @@ impl LessEngine {
     /// extend the schema and rewrite every part with the new column filled
     /// with the DEFAULT literal (or NULL when there is none). A NOT NULL
     /// column without a DEFAULT cannot be added to a non-empty table.
-    /// Buffered rows are flushed first. Returns the new column count.
+    /// Validate the DEFAULT before flushing buffered rows. Returns the new
+    /// column count.
     pub fn alter_add_column(&self, table: &str, name: &str, col: AddColumn) -> Result<usize> {
         self.alter_schema(table, name, Some(col))
     }
@@ -632,25 +645,28 @@ impl LessEngine {
 
     fn alter_schema(&self, table: &str, name: &str, add: Option<AddColumn>) -> Result<usize> {
         let mut def = self.table(table)?;
-        self.flush(table)?;
+        // A flush publishes a part, truncates the WAL and may merge or enforce TTL.
         if def.sort_key.iter().any(|c| c == name) || def.unique.iter().any(|c| c == name) {
             return Err(LessError::Engine(format!(
                 "cannot alter column '{name}': it is part of the sort key / UNIQUE columns"
             )));
         }
         let old_schema = def.arrow_schema();
-        let new_fields: Vec<FieldSpec> = match &add {
+        match &add {
             Some(col) => {
                 if def.schema.fields.iter().any(|f| f.name == name) {
                     return Err(LessError::Engine(format!("column '{name}' already exists")));
                 }
-                // Validate the DEFAULT before touching any part: a literal
-                // that cannot be cast must leave the schema unchanged.
                 if let Some(lit) = &col.default {
+                    let units = default_offset_units(&col.ty.to_arrow(), lit.len());
+                    if units != 0 {
+                        // Bound all rows, including buffered rows, so any subset
+                        // concatenated for a replacement part still fits.
+                        check_backfill_size(units, self.row_count(table)?)?;
+                    }
                     default_array(&col.ty, Some(lit), 1)?;
-                }
-                if !col.nullable && col.default.is_none() {
-                    let rows: u64 = self.parts(table)?.iter().map(|p| p.meta.row_count).sum();
+                } else if !col.nullable {
+                    let rows = self.row_count(table)?;
                     if rows > 0 {
                         return Err(LessError::Engine(format!(
                             "cannot add NOT NULL column '{name}' without a DEFAULT to \
@@ -663,9 +679,7 @@ impl LessEngine {
                 field.nullable = col.nullable;
                 field.default = col.default.clone();
                 field.enforce_not_null = !col.nullable;
-                let mut fields = def.schema.fields.clone();
-                fields.push(field);
-                fields
+                def.schema.fields.push(field);
             }
             None => {
                 let before = def.schema.fields.len();
@@ -673,10 +687,9 @@ impl LessEngine {
                 if def.schema.fields.len() == before {
                     return Err(LessError::Engine(format!("column '{name}' does not exist")));
                 }
-                def.schema.fields.clone()
             }
-        };
-        def.schema.fields = new_fields;
+        }
+        self.flush(table)?;
         let new_schema = def.arrow_schema();
 
         let parts_dir = self.catalog.parts_dir(table);
@@ -1252,6 +1265,24 @@ fn alter_batch(
     Ok(RecordBatch::try_new(new.clone(), cols)?)
 }
 
+fn default_offset_units(ty: &DataType, literal_bytes: usize) -> usize {
+    match ty {
+        DataType::Utf8 | DataType::Binary => literal_bytes,
+        // A scalar cast to List produces one child element per row.
+        DataType::List(item) => default_offset_units(item.data_type(), literal_bytes).max(1),
+        _ => 0,
+    }
+}
+
+fn check_backfill_size(units_per_row: usize, rows: u64) -> Result<()> {
+    if (units_per_row as u64).saturating_mul(rows) > i32::MAX as u64 {
+        return Err(LessError::Engine(format!(
+            "DEFAULT is too large to back-fill {rows} rows: exceeds Arrow's i32 offset capacity"
+        )));
+    }
+    Ok(())
+}
+
 /// An array of `len` copies of a column DEFAULT literal, cast to the
 /// column's Arrow type — or `len` NULLs when there is no default. Used for
 /// the `ALTER TABLE … ADD COLUMN` back-fill and to build the default
@@ -1261,11 +1292,14 @@ pub fn default_array(
     default: Option<&str>,
     len: usize,
 ) -> Result<Arc<dyn arrow::array::Array>> {
-    use arrow::array::{StringArray, new_null_array};
+    use arrow::array::{AsArray, StringArray, UInt32Array, new_null_array};
+    use arrow::datatypes::{Float32Type, Float64Type};
     let data_type = ty.to_arrow();
     let Some(lit) = default else {
         return Ok(new_null_array(&data_type, len));
     };
+    check_backfill_size(lit.len(), 1)?; // Utf8 cast input
+    check_backfill_size(default_offset_units(&data_type, lit.len()), len as u64)?;
     let bad_cast = |e: arrow::error::ArrowError| {
         LessError::Engine(format!(
             "DEFAULT {lit:?} cannot be cast to {}: {e}",
@@ -1279,13 +1313,31 @@ pub fn default_array(
         safe: false,
         ..Default::default()
     };
-    arrow::compute::cast_with_options(&StringArray::from(vec![lit]), &data_type, &opts)
-        .map_err(bad_cast)?;
-    if len == 0 {
-        return Ok(new_null_array(&data_type, len));
+    let one =
+        arrow::compute::cast_with_options(&StringArray::from_iter_values([lit]), &data_type, &opts)
+            .map_err(bad_cast)?;
+    // Infinity in part statistics does not round-trip through JSON.
+    let finite = match data_type {
+        DataType::Float32 => one.as_primitive::<Float32Type>().value(0).is_finite(),
+        DataType::Float64 => one.as_primitive::<Float64Type>().value(0).is_finite(),
+        _ => true,
+    };
+    if !finite {
+        return Err(LessError::Engine(format!(
+            "DEFAULT {lit:?} is not a finite {} value",
+            ty.name()
+        )));
     }
-    let values = StringArray::from(vec![lit; len]);
-    arrow::compute::cast_with_options(&values, &data_type, &opts).map_err(bad_cast)
+    match len {
+        0 => Ok(one.slice(0, 0)),
+        1 => Ok(one),
+        // Repeat the typed value without building an expanded string cast input.
+        _ => Ok(arrow::compute::take(
+            one.as_ref(),
+            &UInt32Array::from_value(0, len),
+            None,
+        )?),
+    }
 }
 
 #[cfg(test)]
@@ -1884,6 +1936,79 @@ mod tests {
         // 15 rows > 10 -> flushed
         let stats = engine.stats("auto").unwrap();
         assert!(stats.rows > 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn default_array_rejects_nonfinite_floats() {
+        for ty in [TypeSpec::Float32, TypeSpec::Float64] {
+            for lit in ["inf", "-inf", "NaN", "Infinity"] {
+                let err = default_array(&ty, Some(lit), 1).unwrap_err();
+                assert!(err.to_string().contains("not a finite"), "{lit}: {err}");
+            }
+            let err = default_array(&ty, Some("1e400"), 1).unwrap_err();
+            assert!(err.to_string().contains("DEFAULT"), "{err}");
+        }
+    }
+
+    #[test]
+    fn default_backfill_size_is_checked_without_allocating() {
+        let limit = i32::MAX as u64;
+        check_backfill_size(1, limit).unwrap();
+        check_backfill_size(2, limit / 2).unwrap();
+        let err = check_backfill_size(2, limit / 2 + 1).unwrap_err();
+        assert!(err.to_string().contains("i32 offset capacity"), "{err}");
+        assert!(check_backfill_size(2, u64::MAX).is_err());
+        // UUID is Utf8 too; use a multibyte character to check byte length.
+        for ty in [
+            TypeSpec::Utf8,
+            TypeSpec::Uuid,
+            TypeSpec::Array(Box::new(TypeSpec::Utf8)),
+        ] {
+            let err = default_array(&ty, Some("é"), (limit / 2 + 1) as usize).unwrap_err();
+            assert!(err.to_string().contains("i32 offset capacity"), "{err}");
+        }
+        let err = default_array(
+            &TypeSpec::Array(Box::new(TypeSpec::Utf8)),
+            Some(""),
+            limit as usize + 1,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("i32 offset capacity"), "{err}");
+    }
+
+    #[test]
+    fn alter_validates_default_before_flushing_buffered_rows() {
+        let (engine, dir) = temp_engine();
+        engine
+            .create_table(def("alt", EngineKind::Firefly))
+            .unwrap();
+        engine
+            .insert("alt", batch(vec![1], vec!["a"], vec![1.0]))
+            .unwrap();
+        assert_eq!(engine.buffered_rows().unwrap(), 1);
+        assert!(engine.parts("alt").unwrap().is_empty());
+        let schema = engine.table("alt").unwrap().arrow_schema();
+        let wal_path = engine.wal.path_for("alt");
+        let wal_before = std::fs::read(&wal_path).unwrap();
+        let err = engine
+            .alter_add_column(
+                "alt",
+                "bad",
+                AddColumn {
+                    ty: TypeSpec::Int64,
+                    nullable: true,
+                    default: Some("not a number".into()),
+                },
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("DEFAULT"), "{err}");
+        assert_eq!(engine.buffered_rows().unwrap(), 1);
+        assert!(engine.parts("alt").unwrap().is_empty());
+        assert_eq!(engine.table("alt").unwrap().arrow_schema(), schema);
+        assert_eq!(std::fs::read(wal_path).unwrap(), wal_before);
+        engine.flush("alt").unwrap();
+        assert_eq!(read_ids_of(&engine, "alt"), vec![1]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

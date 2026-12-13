@@ -12,7 +12,7 @@ use datafusion::execution::memory_pool::{GreedyMemoryPool, MemoryPool, MemoryRes
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use object_store::local::LocalFileSystem;
 
-use less_catalog::{EngineKind, FieldSpec, SchemaSpec, TableDef};
+use less_catalog::{EngineKind, FieldSpec, SchemaSpec, TableDef, TypeSpec};
 use less_common::{LessError, Result};
 use less_engine::LessEngine;
 use less_vector::VectorRegistry;
@@ -471,7 +471,7 @@ impl LessSession {
                     .take_while(|c| !c.is_whitespace() && *c != ';')
                     .collect();
                 let col = col.trim_matches(['"', '`']).to_string();
-                let ty_str = s[col.len()..].trim().trim_end_matches(';').trim();
+                let ty_str = s[col.len()..].trim();
                 if col.is_empty() || ty_str.is_empty() {
                     return Some(Err(LessError::Query(
                         "ALTER TABLE ADD COLUMN syntax: ALTER TABLE <table> ADD COLUMN <name> <type>"
@@ -1245,38 +1245,46 @@ fn split_top_level(s: &str) -> Vec<String> {
     out
 }
 
-/// Parse the `<type> [modifiers…]` tail of `ALTER TABLE … ADD COLUMN`.
-///
-/// Recognised modifiers: `DEFAULT <literal>` (numbers, booleans and quoted
-/// strings; `DEFAULT NULL` means no default) and `NOT NULL` / `NULL`.
-/// Unknown trailing modifiers (`CODEC(…)`, …) are accepted and ignored.
+/// Parse the leading type and top-level DEFAULT / NULL modifiers.
 fn parse_add_column(rest: &str) -> Result<less_engine::AddColumn> {
-    let (ty, modifiers) = split_type(rest)?;
+    let mut tokens = AddColumnTokens(rest);
+    let ty = match tokens.next()? {
+        Some(AddColumnToken::Word(raw) | AddColumnToken::Group(raw)) => TypeSpec::parse(raw)?,
+        _ => return Err(LessError::Query("ADD COLUMN needs a type".into())),
+    };
     let mut nullable = true;
     let mut default = None;
-    let mut words = Modifiers::new(modifiers);
-    while let Some(word) = words.next_word() {
+    while let Some(token) = tokens.next()? {
+        let AddColumnToken::Word(word) = token else {
+            continue;
+        };
         if word.eq_ignore_ascii_case("DEFAULT") {
-            let lit = words
-                .next_literal()?
-                .ok_or_else(|| LessError::Query("DEFAULT needs a literal value".into()))?;
-            default = if lit.eq_ignore_ascii_case("NULL") {
-                None
-            } else {
-                Some(lit)
+            default = match tokens.next()? {
+                Some(AddColumnToken::Word(raw)) if raw.eq_ignore_ascii_case("NULL") => None,
+                Some(AddColumnToken::Word(raw))
+                    if !raw.eq_ignore_ascii_case("NOT") && !raw.eq_ignore_ascii_case("DEFAULT") =>
+                {
+                    Some(raw.to_owned())
+                }
+                Some(AddColumnToken::Quoted(raw)) => {
+                    let value = &raw[1..raw.len() - 1];
+                    Some(if raw.starts_with('\'') {
+                        value.replace("''", "'")
+                    } else {
+                        value.replace("\"\"", "\"")
+                    })
+                }
+                _ => return Err(LessError::Query("DEFAULT needs a literal value".into())),
             };
         } else if word.eq_ignore_ascii_case("NOT") {
-            if words
-                .peek_word()
-                .is_some_and(|w| w.eq_ignore_ascii_case("NULL"))
+            if !matches!(tokens.next()?, Some(AddColumnToken::Word(raw)) if raw.eq_ignore_ascii_case("NULL"))
             {
-                words.next_word();
+                return Err(LessError::Query("NOT must be followed by NULL".into()));
             }
             nullable = false;
         } else if word.eq_ignore_ascii_case("NULL") {
             nullable = true;
         }
-        // CODEC(…) and any other unknown modifier: accepted and ignored.
     }
     Ok(less_engine::AddColumn {
         ty,
@@ -1285,109 +1293,119 @@ fn parse_add_column(rest: &str) -> Result<less_engine::AddColumn> {
     })
 }
 
-/// Split `<type> [modifiers…]` at the longest leading text that parses as a
-/// [`less_catalog::TypeSpec`], so types with inner spaces keep them
-/// (`Decimal(18, 2) NOT NULL`).
-fn split_type(rest: &str) -> Result<(less_catalog::TypeSpec, &str)> {
-    // Byte offsets of whitespace at paren depth 0 (outside quotes).
-    let mut cuts = vec![];
-    let mut depth = 0usize;
-    let mut quote: Option<char> = None;
-    for (i, c) in rest.char_indices() {
-        if let Some(q) = quote {
-            if c == q {
-                quote = None;
-            }
-            continue;
-        }
-        match c {
-            '\'' | '"' => quote = Some(c),
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            c if c.is_whitespace() && depth == 0 => cuts.push(i),
-            _ => {}
-        }
-    }
-    let mut end = rest.len();
-    loop {
-        if let Ok(ty) = less_catalog::TypeSpec::parse(rest[..end].trim()) {
-            return Ok((ty, rest[end..].trim()));
-        }
-        match cuts.iter().rev().find(|&&c| c < end) {
-            Some(&c) => end = c,
-            None => break,
-        }
-    }
-    // No prefix parsed: report the leading token's error, as before.
-    let first = rest.split_whitespace().next().unwrap_or_default();
-    less_catalog::TypeSpec::parse(first).map(|ty| (ty, rest[first.len()..].trim()))
+enum AddColumnToken<'a> {
+    Word(&'a str),
+    Quoted(&'a str),
+    Group(&'a str),
 }
 
-/// Whitespace-separated words with quote-aware literal scanning, used for
-/// the trailing modifiers of `ALTER TABLE … ADD COLUMN`.
-struct Modifiers<'a> {
-    text: &'a str,
-    pos: usize,
-}
+struct AddColumnTokens<'a>(&'a str);
 
-impl<'a> Modifiers<'a> {
-    fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
-    }
-
-    fn skip_ws(&mut self) {
-        let rest = &self.text[self.pos..];
-        self.pos += rest.len() - rest.trim_start().len();
-    }
-
-    fn peek_word(&mut self) -> Option<&'a str> {
-        self.skip_ws();
-        let rest = &self.text[self.pos..];
-        if rest.is_empty() {
-            return None;
+impl<'a> AddColumnTokens<'a> {
+    fn skip_trivia(&mut self) -> Result<()> {
+        loop {
+            self.0 = self.0.trim_start();
+            let Some(len) = add_column_comment_len(self.0)? else {
+                return Ok(());
+            };
+            self.0 = &self.0[len..];
         }
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        Some(&rest[..end])
     }
 
-    fn next_word(&mut self) -> Option<&'a str> {
-        let word = self.peek_word()?;
-        self.pos += word.len();
-        Some(word)
-    }
-
-    /// The next DEFAULT literal: a quoted string (single or double quotes,
-    /// a doubled quote escaping itself) or a bare word such as `-5`/`true`.
-    fn next_literal(&mut self) -> Result<Option<String>> {
-        self.skip_ws();
-        let rest = &self.text[self.pos..];
-        let Some(first) = rest.chars().next() else {
+    fn next(&mut self) -> Result<Option<AddColumnToken<'a>>> {
+        self.skip_trivia()?;
+        let text = self.0;
+        if text.is_empty() {
             return Ok(None);
-        };
-        if first == '\'' || first == '"' {
-            let mut value = String::new();
-            let mut chars = rest.char_indices().skip(1).peekable();
-            while let Some((i, c)) = chars.next() {
-                if c == first {
-                    if chars.peek().is_some_and(|(_, next)| *next == first) {
-                        chars.next();
-                        value.push(first);
-                        continue;
-                    }
-                    self.pos += i + first.len_utf8();
-                    return Ok(Some(value));
-                }
-                value.push(c);
-            }
-            return Err(LessError::Query(format!(
-                "unterminated string literal in DEFAULT ({rest})"
-            )));
         }
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        let value = rest[..end].to_string();
-        self.pos += end;
-        Ok(Some(value))
+        if let Some(after) = text.strip_prefix(';') {
+            self.0 = after;
+            self.skip_trivia()?;
+            if !self.0.is_empty() {
+                return Err(LessError::Query("unexpected SQL after ADD COLUMN".into()));
+            }
+            return Ok(None);
+        }
+        if text.starts_with(['\'', '"']) {
+            let end = add_column_quote_len(text)?;
+            self.0 = &text[end..];
+            return Ok(Some(AddColumnToken::Quoted(&text[..end])));
+        }
+        let mut end = text
+            .char_indices()
+            .find(|&(i, c)| {
+                c.is_whitespace()
+                    || matches!(c, '(' | '\'' | '"' | ';')
+                    || (matches!(c, '-' | '/')
+                        && (text[i..].starts_with("--") || text[i..].starts_with("/*")))
+            })
+            .map_or(text.len(), |(i, _)| i);
+        let token = if text[end..].starts_with('(') {
+            // A parameterized type or a modifier such as CODEC(ZSTD(1)).
+            end += add_column_group_len(&text[end..])?;
+            AddColumnToken::Group(&text[..end])
+        } else {
+            AddColumnToken::Word(&text[..end])
+        };
+        self.0 = &text[end..];
+        Ok(Some(token))
     }
+}
+
+fn add_column_comment_len(text: &str) -> Result<Option<usize>> {
+    if let Some(body) = text.strip_prefix("--") {
+        return Ok(Some(2 + body.find('\n').map_or(body.len(), |i| i + 1)));
+    }
+    if let Some(body) = text.strip_prefix("/*") {
+        let end = body
+            .find("*/")
+            .ok_or_else(|| LessError::Query("unterminated block comment in ADD COLUMN".into()))?;
+        return Ok(Some(end + 4));
+    }
+    Ok(None)
+}
+
+fn add_column_quote_len(text: &str) -> Result<usize> {
+    let bytes = text.as_bytes();
+    let quote = bytes[0];
+    let mut i = 1;
+    while i < bytes.len() {
+        if bytes[i] == quote {
+            if bytes.get(i + 1) != Some(&quote) {
+                return Ok(i + 1);
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    Err(LessError::Query("unterminated string in ADD COLUMN".into()))
+}
+
+fn add_column_group_len(text: &str) -> Result<usize> {
+    let mut rest = text;
+    let mut depth = 0usize;
+    while let Some(c) = rest.chars().next() {
+        let len = match c {
+            '\'' | '"' => add_column_quote_len(rest)?,
+            '-' | '/' => add_column_comment_len(rest)?.unwrap_or(1),
+            '(' => {
+                depth += 1;
+                1
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(text.len() - rest.len() + 1);
+                }
+                1
+            }
+            _ => c.len_utf8(),
+        };
+        rest = &rest[len..];
+    }
+    Err(LessError::Query(
+        "unbalanced parentheses in ADD COLUMN".into(),
+    ))
 }
 
 #[cfg(test)]
@@ -2142,5 +2160,62 @@ mod tests {
             "gpu_filtered_sum={g} vs sum={c} (diff {diff})"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parse_add_column_quoted_null_is_string() {
+        // F1: only an unquoted NULL keyword means no default.
+        let a = parse_add_column("BIGINT DEFAULT NULL").unwrap();
+        assert_eq!(a.default, None);
+        let b = parse_add_column("TEXT DEFAULT 'NULL'").unwrap();
+        assert_eq!(b.default.as_deref(), Some("NULL"));
+        let c = parse_add_column("TEXT DEFAULT \"NULL\"").unwrap();
+        assert_eq!(c.default.as_deref(), Some("NULL"));
+        // Doubled quotes escape themselves inside the literal.
+        let d = parse_add_column("TEXT DEFAULT 'it''s NULL'").unwrap();
+        assert_eq!(d.default.as_deref(), Some("it's NULL"));
+    }
+
+    #[test]
+    fn parse_add_column_comments_and_bare_not() {
+        for tail in [
+            "BIGINT DEFAULT 7 -- NOT NULL comment",
+            "BIGINT/* ignored */ DEFAULT 7; -- NOT NULL comment",
+            "BIGINT DEFAULT 7 CODEC(ZSTD(1), NOT NULL )",
+            "BIGINT DEFAULT 7 CODEC (ZSTD(1), /* ) NOT NULL */ 'x)')",
+            "BIGINT DEFAULT 7 CODEC(ZSTD(1), -- ) NOT NULL\n 2)",
+        ] {
+            let col = parse_add_column(tail).unwrap();
+            assert!(col.nullable, "{tail}");
+            assert_eq!(col.default.as_deref(), Some("7"), "{tail}");
+        }
+        let col = parse_add_column("BIGINT DEFAULT 8 NOT /* skipped */ NULL").unwrap();
+        assert!(!col.nullable);
+        assert_eq!(col.default.as_deref(), Some("8"));
+        for tail in [
+            "BIGINT NOT",
+            "BIGINT DEFAULT 7 NOT /* NULL */",
+            "BIGINT DEFAULT 7 NOT \"NULL\"",
+            "BIGINT DEFAULT NOT NULL",
+            "TEXT DEFAULT 'oops",
+            "BIGINT DEFAULT 7 /* oops",
+        ] {
+            assert!(parse_add_column(tail).is_err(), "{tail}");
+        }
+    }
+
+    #[test]
+    fn parse_add_column_long_modifier_tail_preserves_type_and_clauses() {
+        let tail = "CODEC (ZSTD(1)) ".repeat(16_384);
+        let col = parse_add_column(&format!("DECIMAL(18, 2) {tail}DEFAULT 7 NOT NULL")).unwrap();
+        assert!(!col.nullable);
+        assert_eq!(col.default.as_deref(), Some("7"));
+        assert_eq!(
+            col.ty,
+            TypeSpec::Decimal {
+                precision: 18,
+                scale: 2
+            }
+        );
     }
 }

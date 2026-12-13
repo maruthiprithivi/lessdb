@@ -151,6 +151,48 @@ async fn alter_add_column_default_backfills_existing_rows() {
 }
 
 #[tokio::test]
+async fn alter_add_column_quoted_null_backfills_and_defaults_to_text() {
+    let dir = temp_dir("quoted-null");
+    let (_engine, s) = setup(&dir).await;
+    s.sql_batches("INSERT INTO events (id, name) VALUES (1, 'a')")
+        .await
+        .unwrap();
+
+    for (col, literal) in [("single_quote", "'NULL'"), ("double_quote", "\"NULL\"")] {
+        s.sql_batches(&format!(
+            "ALTER TABLE events ADD COLUMN {col} TEXT DEFAULT {literal} NOT NULL"
+        ))
+        .await
+        .unwrap();
+        assert_eq!(
+            first_col(&s, &format!("SELECT {col} FROM events WHERE id = 1")).await,
+            vec!["NULL"]
+        );
+    }
+    s.sql_batches("ALTER TABLE events ADD COLUMN null_value TEXT DEFAULT NULL")
+        .await
+        .unwrap();
+    s.sql_batches("INSERT INTO events (id, name) VALUES (2, 'b')")
+        .await
+        .unwrap();
+    for col in ["single_quote", "double_quote"] {
+        assert_eq!(
+            first_col(&s, &format!("SELECT {col} FROM events WHERE id = 2")).await,
+            vec!["NULL"]
+        );
+    }
+    assert_eq!(
+        first_col(
+            &s,
+            "SELECT id FROM events WHERE null_value IS NULL ORDER BY id"
+        )
+        .await,
+        vec!["1", "2"]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
 async fn alter_add_column_default_literal_types() {
     let dir = temp_dir("literals");
     let (_engine, s) = setup(&dir).await;
@@ -487,9 +529,14 @@ async fn alter_add_column_ignores_codec_and_drop_is_unchanged() {
         vec!["2"]
     );
     // …and with DEFAULT it is honoured.
-    s.sql_batches("ALTER TABLE events ADD COLUMN d BIGINT DEFAULT 3 CODEC(ZSTD)")
+    s.sql_batches("ALTER TABLE events ADD COLUMN d BIGINT DEFAULT 3 CODEC(ZSTD); -- NOT NULL")
         .await
         .unwrap();
+    assert!(
+        describe_nullable(&s, "events")
+            .await
+            .contains(&("d".into(), true))
+    );
     assert_eq!(
         first_col(&s, "SELECT d FROM events ORDER BY id").await,
         vec!["3", "3"]
