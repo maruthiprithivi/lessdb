@@ -3,8 +3,7 @@
 # GitHub Actions. Invoke it through scripts/ci-on-box.sh from the Mac
 # (which syncs the tree over), or directly once a checkout lives there:
 #
-#   ssh "$LESSDB_BOX" \
-#     'cd /sloth/lessdb-bench/ci && scripts/ci-local.sh'      # fast gate
+#   ssh "$LESSDB_BOX" 'cd "${LESSDB_CI_WORKDIR:-lessdb-ci}" && scripts/ci-local.sh'  # fast gate
 #   ... scripts/ci-local.sh --full        # + release build, MinIO e2e, bench
 #
 # GitHub's ci.yml is manual-only (workflow_dispatch) and reserved for
