@@ -29,23 +29,23 @@ default
 query T
 SHOW COLUMNS FROM events
 ----
-id Int64 false true
-name String false false
-ts DateTime false true
+id Int64 true true
+name String true false
+ts DateTime true true
 
 query T
 DESCRIBE events
 ----
-id Int64 false true
-name String false false
-ts DateTime false true
+id Int64 true true
+name String true false
+ts DateTime true true
 
 query T
 DESCRIBE TABLE events
 ----
-id Int64 false true
-name String false false
-ts DateTime false true
+id Int64 true true
+name String true false
+ts DateTime true true
 
 statement ok
 SHOW CREATE TABLE events

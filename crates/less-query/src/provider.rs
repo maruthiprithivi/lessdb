@@ -6,6 +6,7 @@
 //! addressed as store-relative paths; the object store is resolved from the
 //! config's [`ObjectStoreUrl`] against the session runtime environment.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow::datatypes::{Schema, SchemaRef};
@@ -93,16 +94,39 @@ pub struct LessTableProvider {
     table: String,
     def: TableDef,
     schema: SchemaRef,
+    /// `DEFAULT` expressions for columns added with `ADD COLUMN … DEFAULT`,
+    /// handed to DataFusion's INSERT planner for omitted columns.
+    defaults: HashMap<String, Expr>,
 }
 
 impl LessTableProvider {
-    pub fn new(engine: Arc<LessEngine>, table: String, def: TableDef, schema: SchemaRef) -> Self {
-        Self {
+    pub fn new(
+        engine: Arc<LessEngine>,
+        table: String,
+        def: TableDef,
+        schema: SchemaRef,
+    ) -> less_common::Result<Self> {
+        let defaults = def
+            .schema
+            .fields
+            .iter()
+            .filter_map(|f| {
+                f.default.as_ref().map(|lit| {
+                    let array = less_engine::default_array(&f.ty, Some(lit), 1)?;
+                    let scalar = ScalarValue::try_from_array(&array, 0).map_err(|e| {
+                        LessError::Engine(format!("column '{}' DEFAULT {lit:?}: {e}", f.name))
+                    })?;
+                    Ok((f.name.clone(), Expr::Literal(scalar, None)))
+                })
+            })
+            .collect::<less_common::Result<HashMap<_, _>>>()?;
+        Ok(Self {
             engine,
             table,
             def,
             schema,
-        }
+            defaults,
+        })
     }
 
     pub fn table_name(&self) -> &str {
@@ -164,6 +188,13 @@ impl TableProvider for LessTableProvider {
 
     fn table_type(&self) -> TableType {
         TableType::Base
+    }
+
+    /// Columns added with `ADD COLUMN … DEFAULT <lit>` are filled with the
+    /// literal by INSERTs that omit them (DataFusion's INSERT planner reads
+    /// this for every target column missing from the column list).
+    fn get_column_default(&self, column: &str) -> Option<&Expr> {
+        self.defaults.get(column)
     }
 
     /// Table-level statistics aggregated from immutable part metadata, so

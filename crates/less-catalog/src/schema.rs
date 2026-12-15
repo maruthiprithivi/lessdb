@@ -257,10 +257,24 @@ pub struct FieldSpec {
     pub ty: TypeSpec,
     #[serde(default = "default_nullable")]
     pub nullable: bool,
+    /// `DEFAULT <literal>` from `ALTER TABLE … ADD COLUMN`: the raw literal
+    /// (unquoted for strings). Back-filled into existing rows and applied to
+    /// INSERTs that omit the column. Older catalogs load it as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+    /// Enforce `nullable == false` on INSERT for this column. Set only by
+    /// `ALTER TABLE … ADD COLUMN … NOT NULL`; `CREATE TABLE … NOT NULL`
+    /// columns are still reported but not enforced (see the ALTER docs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enforce_not_null: bool,
 }
 
 fn default_nullable() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl FieldSpec {
@@ -269,6 +283,8 @@ impl FieldSpec {
             name: name.into(),
             ty,
             nullable: true,
+            default: None,
+            enforce_not_null: false,
         }
     }
 }

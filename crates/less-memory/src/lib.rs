@@ -365,6 +365,8 @@ impl MemoryStore {
                     name: f.name().to_string(),
                     ty: type_spec_from_arrow(f.data_type())?,
                     nullable: f.is_nullable(),
+                    default: None,
+                    enforce_not_null: false,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -470,6 +472,8 @@ impl MemoryStore {
                     name: f.name().to_string(),
                     ty: type_spec_from_arrow(f.data_type())?,
                     nullable: f.is_nullable(),
+                    default: None,
+                    enforce_not_null: false,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

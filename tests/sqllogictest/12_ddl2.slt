@@ -10,12 +10,12 @@ INSERT INTO t VALUES (1, 'a', 1.5), (2, 'b', 2.5)
 statement ok
 ALTER TABLE t ADD COLUMN w Int64
 
-# the new column defaults to 0 (columns are non-nullable in LessDB)
+# the new column has no DEFAULT, so existing rows read NULL
 query TI
 SELECT name, w FROM t ORDER BY id
 ----
-a 0
-b 0
+a NULL
+b NULL
 
 statement ok
 ALTER TABLE t DROP COLUMN w

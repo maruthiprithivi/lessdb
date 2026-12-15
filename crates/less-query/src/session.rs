@@ -12,7 +12,7 @@ use datafusion::execution::memory_pool::{GreedyMemoryPool, MemoryPool, MemoryRes
 use datafusion::execution::runtime_env::RuntimeEnvBuilder;
 use object_store::local::LocalFileSystem;
 
-use less_catalog::{EngineKind, FieldSpec, SchemaSpec, TableDef};
+use less_catalog::{EngineKind, FieldSpec, SchemaSpec, TableDef, TypeSpec};
 use less_common::{LessError, Result};
 use less_engine::LessEngine;
 use less_vector::VectorRegistry;
@@ -256,7 +256,7 @@ impl LessSession {
                 table.clone(),
                 def,
                 schema,
-            ));
+            )?);
             let _ = self.ctx.deregister_table(&table);
             self.ctx.register_table(&table, provider).map_err(|e| {
                 LessError::Query(format!("failed to register table '{table}': {e}"))
@@ -471,30 +471,25 @@ impl LessSession {
                     .take_while(|c| !c.is_whitespace() && *c != ';')
                     .collect();
                 let col = col.trim_matches(['"', '`']).to_string();
-                let ty_str = s[col.len()..].trim().trim_end_matches(';').trim();
+                let ty_str = s[col.len()..].trim();
                 if col.is_empty() || ty_str.is_empty() {
                     return Some(Err(LessError::Query(
                         "ALTER TABLE ADD COLUMN syntax: ALTER TABLE <table> ADD COLUMN <name> <type>"
                             .into(),
                     )));
                 }
-                // Trailing modifiers (DEFAULT …, NOT NULL, CODEC …) are
-                // accepted but not yet enforced — parse the leading type.
-                let ty = match less_catalog::TypeSpec::parse(ty_str) {
-                    Ok(t) => t,
-                    Err(_) => {
-                        let first = ty_str.split_whitespace().next().unwrap_or_default();
-                        match less_catalog::TypeSpec::parse(first) {
-                            Ok(t) => t,
-                            Err(e) => {
-                                return Some(Err(LessError::Query(format!(
-                                    "ALTER TABLE {name} ADD COLUMN {col}: {e}"
-                                ))));
-                            }
-                        }
+                // `<type> [DEFAULT <literal>] [NOT NULL] [CODEC …]`:
+                // DEFAULT and NOT NULL are enforced; unknown trailing
+                // modifiers (CODEC, …) stay accepted and ignored.
+                let add = match parse_add_column(ty_str) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        return Some(Err(LessError::Query(format!(
+                            "ALTER TABLE {name} ADD COLUMN {col}: {e}"
+                        ))));
                     }
                 };
-                match self.engine.alter_add_column(&name, &col, ty) {
+                match self.engine.alter_add_column(&name, &col, add) {
                     Ok(n) => {
                         if let Err(e) = self.refresh_async().await {
                             return Some(Err(e));
@@ -690,7 +685,7 @@ impl LessSession {
             .iter()
             .map(|f| def.sort_key.contains(&f.name))
             .collect();
-        let nulls: Vec<bool> = vec![false; names.len()];
+        let nulls: Vec<bool> = def.schema.fields.iter().map(|f| f.nullable).collect();
         let batch = RecordBatch::try_new(
             A::new(Schema::new(vec![
                 Field::new("column_name", DataType::Utf8, false),
@@ -1248,6 +1243,246 @@ fn split_top_level(s: &str) -> Vec<String> {
         out.push(cur.trim().to_string());
     }
     out
+}
+
+/// Parse the leading type and top-level DEFAULT / NULL modifiers.
+fn parse_add_column(rest: &str) -> Result<less_engine::AddColumn> {
+    let mut tokens = AddColumnTokens(rest);
+    let ty = match tokens.next()? {
+        Some(AddColumnToken::Word(raw) | AddColumnToken::Group(raw)) => TypeSpec::parse(raw)?,
+        _ => return Err(LessError::Query("ADD COLUMN needs a type".into())),
+    };
+    let mut nullable = true;
+    let mut default = None;
+    while let Some(token) = tokens.next()? {
+        let AddColumnToken::Word(word) = token else {
+            continue;
+        };
+        if word.eq_ignore_ascii_case("DEFAULT") {
+            default = match tokens.next()? {
+                Some(AddColumnToken::Word(raw)) if raw.eq_ignore_ascii_case("NULL") => None,
+                Some(AddColumnToken::Word(raw))
+                    if !raw.eq_ignore_ascii_case("NOT") && !raw.eq_ignore_ascii_case("DEFAULT") =>
+                {
+                    Some(raw.to_owned())
+                }
+                Some(AddColumnToken::Quoted(raw)) => Some(add_column_unquote(raw)),
+                // `DEFAULT(7)` and `DEFAULT (7)` are the same spelling: a
+                // parenthesized group holding exactly one literal.
+                Some(AddColumnToken::Group(raw)) => add_column_default_group(raw)?,
+                _ => return Err(LessError::Query("DEFAULT needs a literal value".into())),
+            };
+        } else if word.eq_ignore_ascii_case("NOT") {
+            if !matches!(tokens.next()?, Some(AddColumnToken::Word(raw)) if raw.eq_ignore_ascii_case("NULL"))
+            {
+                return Err(LessError::Query("NOT must be followed by NULL".into()));
+            }
+            nullable = false;
+        } else if word.eq_ignore_ascii_case("NULL") {
+            nullable = true;
+        }
+    }
+    Ok(less_engine::AddColumn {
+        ty,
+        nullable,
+        default,
+    })
+}
+
+enum AddColumnToken<'a> {
+    Word(&'a str),
+    Quoted(&'a str),
+    Group(&'a str),
+}
+
+struct AddColumnTokens<'a>(&'a str);
+
+impl<'a> AddColumnTokens<'a> {
+    fn skip_trivia(&mut self) -> Result<()> {
+        loop {
+            self.0 = self.0.trim_start();
+            let Some(len) = add_column_comment_len(self.0)? else {
+                return Ok(());
+            };
+            self.0 = &self.0[len..];
+        }
+    }
+
+    fn next(&mut self) -> Result<Option<AddColumnToken<'a>>> {
+        self.skip_trivia()?;
+        let text = self.0;
+        if text.is_empty() {
+            return Ok(None);
+        }
+        if let Some(after) = text.strip_prefix(';') {
+            self.0 = after;
+            self.skip_trivia()?;
+            if !self.0.is_empty() {
+                return Err(LessError::Query("unexpected SQL after ADD COLUMN".into()));
+            }
+            return Ok(None);
+        }
+        if text.starts_with(['\'', '"']) {
+            let end = add_column_quote_len(text)?;
+            self.0 = &text[end..];
+            return Ok(Some(AddColumnToken::Quoted(&text[..end])));
+        }
+        let mut end = text
+            .char_indices()
+            .find(|&(i, c)| {
+                c.is_whitespace()
+                    || matches!(c, '(' | '\'' | '"' | ';')
+                    || (matches!(c, '-' | '/')
+                        && (text[i..].starts_with("--") || text[i..].starts_with("/*")))
+            })
+            .map_or(text.len(), |(i, _)| i);
+        let token = if text[end..].starts_with('(') {
+            // A reserved clause name is recognized before its arguments are
+            // grouped, so `DEFAULT(7)` is not silently skipped as an unknown
+            // modifier group. Anything else is a parameterized type or a
+            // modifier such as CODEC(ZSTD(1)).
+            let word = &text[..end];
+            if is_add_column_clause_name(word) {
+                AddColumnToken::Word(word)
+            } else {
+                end += add_column_group_len(&text[end..])?;
+                AddColumnToken::Group(&text[..end])
+            }
+        } else {
+            AddColumnToken::Word(&text[..end])
+        };
+        self.0 = &text[end..];
+        Ok(Some(token))
+    }
+}
+
+fn add_column_comment_len(text: &str) -> Result<Option<usize>> {
+    if let Some(body) = text.strip_prefix("--") {
+        // A line comment ends at LF, CR or CRLF; CR alone ends it and the
+        // following clause stays live.
+        let end = body.find(['\n', '\r']).map_or(body.len(), |i| i + 1);
+        return Ok(Some(2 + end));
+    }
+    if text.starts_with("/*") {
+        // Block comments nest: `/* a /* b */ c */` is one comment, and the
+        // words inside it never become clauses.
+        let bytes = &text.as_bytes()[2..];
+        let mut depth = 1usize;
+        let mut i = 0;
+        while i + 1 < bytes.len() {
+            let two = &bytes[i..i + 2];
+            if two == b"/*".as_slice() {
+                depth += 1;
+                i += 2;
+            } else if two == b"*/".as_slice() {
+                depth -= 1;
+                i += 2;
+                if depth == 0 {
+                    return Ok(Some(i + 2));
+                }
+            } else {
+                i += 1;
+            }
+        }
+        return Err(LessError::Query(
+            "unterminated block comment in ADD COLUMN".into(),
+        ));
+    }
+    Ok(None)
+}
+
+fn add_column_quote_len(text: &str) -> Result<usize> {
+    let bytes = text.as_bytes();
+    let quote = bytes[0];
+    let mut i = 1;
+    while i < bytes.len() {
+        if bytes[i] == quote {
+            if bytes.get(i + 1) != Some(&quote) {
+                return Ok(i + 1);
+            }
+            i += 1;
+        }
+        i += 1;
+    }
+    Err(LessError::Query("unterminated string in ADD COLUMN".into()))
+}
+
+/// Unquote a quoted literal: doubled quotes escape themselves.
+fn add_column_unquote(raw: &str) -> String {
+    let value = &raw[1..raw.len() - 1];
+    if raw.starts_with('\'') {
+        value.replace("''", "'")
+    } else {
+        value.replace("\"\"", "\"")
+    }
+}
+
+/// The parenthesized form of a DEFAULT literal (`DEFAULT(7)` and
+/// `DEFAULT (7)` are the same spelling). The group must contain exactly
+/// one literal — an optionally signed number, a bare word, or a quoted
+/// string — optionally surrounded by whitespace; `NULL` inside the parens
+/// is SQL NULL. Anything else (an expression, several tokens, empty
+/// parens) is a clear error, raised before any rewrite.
+fn add_column_default_group(raw: &str) -> Result<Option<String>> {
+    let inner = raw
+        .strip_prefix('(')
+        .and_then(|r| r.strip_suffix(')'))
+        .unwrap_or(raw);
+    let mut tokens = AddColumnTokens(inner);
+    let value = match (tokens.next()?, tokens.next()?) {
+        (Some(AddColumnToken::Word(w)), None)
+            if !w.eq_ignore_ascii_case("NOT") && !w.eq_ignore_ascii_case("DEFAULT") =>
+        {
+            if w.eq_ignore_ascii_case("NULL") {
+                None
+            } else {
+                Some(w.to_owned())
+            }
+        }
+        (Some(AddColumnToken::Quoted(q)), None) => Some(add_column_unquote(q)),
+        _ => {
+            return Err(LessError::Query(
+                "DEFAULT needs a single literal value in parentheses".into(),
+            ));
+        }
+    };
+    Ok(value)
+}
+
+/// Reserved clause names in the modifier tail. Recognized before any
+/// parenthesized arguments are grouped, so `DEFAULT(7)` is never silently
+/// skipped as an unknown modifier group.
+fn is_add_column_clause_name(word: &str) -> bool {
+    word.eq_ignore_ascii_case("DEFAULT")
+        || word.eq_ignore_ascii_case("NOT")
+        || word.eq_ignore_ascii_case("NULL")
+}
+
+fn add_column_group_len(text: &str) -> Result<usize> {
+    let mut rest = text;
+    let mut depth = 0usize;
+    while let Some(c) = rest.chars().next() {
+        let len = match c {
+            '\'' | '"' | '`' => add_column_quote_len(rest)?,
+            '-' | '/' => add_column_comment_len(rest)?.unwrap_or(1),
+            '(' => {
+                depth += 1;
+                1
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(text.len() - rest.len() + 1);
+                }
+                1
+            }
+            _ => c.len_utf8(),
+        };
+        rest = &rest[len..];
+    }
+    Err(LessError::Query(
+        "unbalanced parentheses in ADD COLUMN".into(),
+    ))
 }
 
 #[cfg(test)]
@@ -2002,5 +2237,137 @@ mod tests {
             "gpu_filtered_sum={g} vs sum={c} (diff {diff})"
         );
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parse_add_column_quoted_null_is_string() {
+        // F1: only an unquoted NULL keyword means no default.
+        let a = parse_add_column("BIGINT DEFAULT NULL").unwrap();
+        assert_eq!(a.default, None);
+        let b = parse_add_column("TEXT DEFAULT 'NULL'").unwrap();
+        assert_eq!(b.default.as_deref(), Some("NULL"));
+        let c = parse_add_column("TEXT DEFAULT \"NULL\"").unwrap();
+        assert_eq!(c.default.as_deref(), Some("NULL"));
+        // Doubled quotes escape themselves inside the literal.
+        let d = parse_add_column("TEXT DEFAULT 'it''s NULL'").unwrap();
+        assert_eq!(d.default.as_deref(), Some("it's NULL"));
+    }
+
+    #[test]
+    fn parse_add_column_comments_and_bare_not() {
+        for tail in [
+            "BIGINT DEFAULT 7 -- NOT NULL comment",
+            "BIGINT/* ignored */ DEFAULT 7; -- NOT NULL comment",
+            "BIGINT DEFAULT 7 CODEC(ZSTD(1), NOT NULL )",
+            "BIGINT DEFAULT 7 CODEC (ZSTD(1), /* ) NOT NULL */ 'x)')",
+            "BIGINT DEFAULT 7 CODEC(ZSTD(1), -- ) NOT NULL\n 2)",
+        ] {
+            let col = parse_add_column(tail).unwrap();
+            assert!(col.nullable, "{tail}");
+            assert_eq!(col.default.as_deref(), Some("7"), "{tail}");
+        }
+        let col = parse_add_column("BIGINT DEFAULT 8 NOT /* skipped */ NULL").unwrap();
+        assert!(!col.nullable);
+        assert_eq!(col.default.as_deref(), Some("8"));
+        for tail in [
+            "BIGINT NOT",
+            "BIGINT DEFAULT 7 NOT /* NULL */",
+            "BIGINT DEFAULT 7 NOT \"NULL\"",
+            "BIGINT DEFAULT NOT NULL",
+            "TEXT DEFAULT 'oops",
+            "BIGINT DEFAULT 7 /* oops",
+        ] {
+            assert!(parse_add_column(tail).is_err(), "{tail}");
+        }
+    }
+
+    #[test]
+    fn parse_add_column_parenthesized_default() {
+        // `DEFAULT(7)` and `DEFAULT (7)` are the same spelling.
+        let a = parse_add_column("BIGINT DEFAULT(7)").unwrap();
+        assert_eq!(a.default.as_deref(), Some("7"));
+        assert!(a.nullable);
+        let b = parse_add_column("BIGINT DEFAULT (7)").unwrap();
+        assert_eq!(b.default.as_deref(), Some("7"));
+        let c = parse_add_column("TEXT DEFAULT ('NULL')").unwrap();
+        assert_eq!(c.default.as_deref(), Some("NULL"));
+        let d = parse_add_column("BIGINT DEFAULT (NULL)").unwrap();
+        assert_eq!(d.default, None);
+        let e = parse_add_column("BIGINT DEFAULT (-7) NOT NULL").unwrap();
+        assert_eq!(e.default.as_deref(), Some("-7"));
+        assert!(!e.nullable);
+        let f = parse_add_column("TEXT DEFAULT ( 'x' )").unwrap();
+        assert_eq!(f.default.as_deref(), Some("x"));
+        let g = parse_add_column("BIGINT DEFAULT(7) CODEC(ZSTD(1)) NOT NULL").unwrap();
+        assert_eq!(g.default.as_deref(), Some("7"));
+        assert!(!g.nullable);
+        for tail in [
+            "BIGINT DEFAULT (1 2)",
+            "BIGINT DEFAULT ()",
+            "BIGINT DEFAULT (1 + 2)",
+            "BIGINT DEFAULT ((7))",
+            "BIGINT DEFAULT (7",
+            "BIGINT DEFAULT (NOT NULL)",
+            "BIGINT DEFAULT (DEFAULT 7)",
+        ] {
+            assert!(parse_add_column(tail).is_err(), "{tail}");
+        }
+    }
+
+    #[test]
+    fn parse_add_column_nested_block_comment() {
+        // Nested block comments are one comment; words inside never become
+        // clauses.
+        let a = parse_add_column("BIGINT /* a /* DEFAULT 9 */ NOT NULL */ DEFAULT 7").unwrap();
+        assert_eq!(a.default.as_deref(), Some("7"));
+        assert!(a.nullable);
+        let b = parse_add_column("BIGINT /* a /* b */ c */ NOT NULL").unwrap();
+        assert!(!b.nullable);
+        assert_eq!(b.default, None);
+        for tail in ["BIGINT DEFAULT 7 /* oops /* more", "BIGINT /* unterminated"] {
+            assert!(parse_add_column(tail).is_err(), "{tail}");
+        }
+    }
+
+    #[test]
+    fn parse_add_column_line_comment_cr_terminates() {
+        // A line comment ends at LF, CR or CRLF; CR alone does not swallow
+        // the following clause.
+        let a = parse_add_column("BIGINT -- c\rNOT NULL").unwrap();
+        assert!(!a.nullable);
+        assert_eq!(a.default, None);
+        let b = parse_add_column("BIGINT -- DEFAULT 5\rDEFAULT 7").unwrap();
+        assert_eq!(b.default.as_deref(), Some("7"));
+        assert!(b.nullable);
+        let c = parse_add_column("BIGINT -- c\r\nNOT NULL").unwrap();
+        assert!(!c.nullable);
+        let d = parse_add_column("BIGINT -- c\nNOT NULL").unwrap();
+        assert!(!d.nullable);
+    }
+
+    #[test]
+    fn parse_add_column_backtick_identifier_in_group() {
+        // Parens inside a backtick-quoted identifier do not change the group
+        // depth; doubled backticks escape themselves.
+        let a = parse_add_column("BIGINT CODEC(`a)b(`) DEFAULT 3").unwrap();
+        assert_eq!(a.default.as_deref(), Some("3"));
+        assert!(a.nullable);
+        let b = parse_add_column("BIGINT CODEC(`a``b)c(`) NOT NULL").unwrap();
+        assert!(!b.nullable);
+    }
+
+    #[test]
+    fn parse_add_column_long_modifier_tail_preserves_type_and_clauses() {
+        let tail = "CODEC (ZSTD(1)) ".repeat(16_384);
+        let col = parse_add_column(&format!("DECIMAL(18, 2) {tail}DEFAULT 7 NOT NULL")).unwrap();
+        assert!(!col.nullable);
+        assert_eq!(col.default.as_deref(), Some("7"));
+        assert_eq!(
+            col.ty,
+            TypeSpec::Decimal {
+                precision: 18,
+                scale: 2
+            }
+        );
     }
 }
