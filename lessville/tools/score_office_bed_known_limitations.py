@@ -28,9 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = "evidence/BL-0148/KNOWN-LIMITATIONS.md"
-DEFAULT_FRAMES = Path(
-    "/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step4-a3/frames/after"
-)
+DEFAULT_FRAMES = ROOT / "out/gallery-step4-a3/frames/after"
 # Documented 226 px band from proof-step4a3-result.log
 KNOWN_DARK_BAND = re.compile(r"x80-155 y300-303")
 

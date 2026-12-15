@@ -2,13 +2,14 @@
 """Assemble BL-0148 step-2 gallery from Godot atmosphere frames."""
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 FRAMES = Path("/tmp/lessville-layout/step2/after")
-OUT = Path("/workspace/shared/ai-hq/results/lessdb/evidence/BL-0148/gallery-step2")
+OUT = Path(os.environ.get("LESSVILLE_STEP2_GALLERY_OUT") or "out/gallery-step2")
 
 TIMES = [
     ("0730", "07:30", "dawn"),
@@ -53,7 +54,7 @@ def main() -> None:
     index = [
         "# BL-0148 step 2 — sky, lighting and wind",
         "",
-        "The in-game clock drives a day/night sky gradient and ambient curve (dawn, day, dusk, night) across Town, and window-only lighting in interiors. Wind strength comes from a deterministic schedule seeded by date; a park flag and tree canopies move when wind > 0. Not a self-certification — Chief of Staff reviews these frames.",
+        "The in-game clock drives a day/night sky gradient and ambient curve (dawn, day, dusk, night) across Town, and window-only lighting in interiors. Wind strength comes from a deterministic schedule seeded by date; a park flag and tree canopies move when wind > 0. These frames require independent review.",
         "",
         "Day 2 of the seeded schedule is used (12:30 and 22:00 are windy at 28 km/h). Automated check: `tools/check_atmosphere.py` (absolute luminance/hue gates in `config/atmosphere_gates.json`, plus wind displacement).",
         "",

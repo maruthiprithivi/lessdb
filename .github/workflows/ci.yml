@@ -1,7 +1,7 @@
 name: CI
 
 # Manual only. Incremental checks run locally on the build box via
-# scripts/ci-local.sh (ssh 192.168.0.2); this workflow is reserved for
+# scripts/ci-local.sh (run over ssh on the build box); this workflow is reserved for
 # accumulated "final" runs:
 #
 #   gh workflow run ci.yml

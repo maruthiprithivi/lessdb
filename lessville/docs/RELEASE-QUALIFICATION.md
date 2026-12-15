@@ -50,8 +50,8 @@ may need a new session to discover the new MCP configuration. Authentication sta
 outside this repository; no SOPS bundle or credential value was added to source.
 
 Credential-source handoff: the operator searched canonical
-`/Users/maruthi/oasis/less/secrets`, sibling
-`/Users/maruthi/orca/workspaces/less/performance_improvement/secrets`, and
+`<workspace>/less/secrets`, sibling
+`<workspace>/less/performance_improvement/secrets`, and
 `main`/`origin/main` versions of `.sops.yaml` and `example.enc.yaml`. The compared
 hashes matched and the bundles contained placeholders only. The nested Lessville
 checkout had no credential bundle. Deployment uses the existing Wrangler OAuth

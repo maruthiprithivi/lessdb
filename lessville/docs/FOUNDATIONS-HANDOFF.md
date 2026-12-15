@@ -5,9 +5,9 @@ Working branch: `codex/small-world-foundations`.
 
 ## Workspace
 
-* Source: `/Users/maruthi/oasis/less/lessville` (separate Git repository).
-* Unpacked brief: `/Users/maruthi/oasis/less/inputs/lessville-claude-lite`.
-* Evidence: `/Users/maruthi/oasis/less/outputs/lessville-foundations`.
+* Source: `<workspace>/less/lessville` (separate Git repository).
+* Unpacked brief: `<workspace>/less/inputs/lessville-claude-lite`.
+* Evidence: `<workspace>/less/outputs/lessville-foundations`.
 * Runtime: `/private/tmp/lessville-godot-runtime/Godot.app/Contents/MacOS/Godot`.
   This temporary download may be removed by macOS; reinstall the same version if
   needed. Download source: [official Godot 4.7.2 archive](https://godotengine.org/download/archive/4.7.2-stable/).
@@ -77,7 +77,7 @@ Pillow; no installation is necessary.
 
 ```sh
 GODOT_BIN=/private/tmp/lessville-godot-runtime/Godot.app/Contents/MacOS/Godot
-EVIDENCE=/Users/maruthi/oasis/less/outputs/lessville-foundations
+EVIDENCE=<workspace>/less/outputs/lessville-foundations
 rtk proxy "$GODOT_BIN" --headless --path . --import --quit
 rtk proxy "$GODOT_BIN" --headless --path . --check-only -s res://scripts/lessville/town_view.gd
 rtk proxy env LESSVILLE_ATTIRE_OUT="$EVIDENCE/hair-renders" "$GODOT_BIN" --path . --rendering-driver opengl3 -s res://tools/render_attire.gd
@@ -96,7 +96,7 @@ recorded in `import.log`, with the successful portable import in
 
 ## Visual review and next work
 
-Open `/Users/maruthi/oasis/less/outputs/lessville-foundations/gallery/index.md`.
+Open `<workspace>/less/outputs/lessville-foundations/gallery/index.md`.
 It contains ten 4× character crops (five characters at noon and dusk), plus
 three seeded crossing strips. `render-sha256.json` records source/crop hashes.
 Motion fixtures are staged poses; seeded crossing frames show actual simulated
