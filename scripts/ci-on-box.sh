@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 BOX="${LESSDB_BOX:?set LESSDB_BOX to user@host of the build box}"
 # Remote checkout dir on the build box (relative to its login home unless absolute).
-DIR="${LESSDB_CI_WORKDIR:-lessdb-ci}"
+DIR="${LESSDB_CI_WORKDIR-lessdb-ci}"
 # POSIX single-quote the workdir for the remote shell (an apostrophe in the path must not break it);
 # refuse an empty value or one containing a newline before anything is synced.
 case "$DIR" in ''|*$'\n'*) echo "ci-on-box: LESSDB_CI_WORKDIR must be non-empty and contain no newline" >&2; exit 2 ;; esac
