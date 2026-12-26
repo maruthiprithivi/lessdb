@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Incremental CI gate — runs on the build box (ssh 192.168.0.2), NOT on
+# Incremental CI gate — runs on the build box (reached over ssh), NOT on
 # GitHub Actions. Invoke it through scripts/ci-on-box.sh from the Mac
 # (which syncs the tree over), or directly once a checkout lives there:
 #
-#   ssh lessdb@192.168.0.2 \
-#     'cd /sloth/lessdb-bench/ci && scripts/ci-local.sh'      # fast gate
+#   # Directly on the build box, inside the synced checkout (default lessdb-ci):
+#   scripts/ci-local.sh                                       # fast gate
+#   (scripts/ci-on-box.sh passes LESSDB_CI_WORKDIR to the box safely quoted.)
 #   ... scripts/ci-local.sh --full        # + release build, MinIO e2e, bench
 #
 # GitHub's ci.yml is manual-only (workflow_dispatch) and reserved for

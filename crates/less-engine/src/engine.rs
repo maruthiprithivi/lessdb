@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use arrow::array::BooleanArray;
-use arrow::datatypes::Schema;
+use arrow::datatypes::{DataType, Schema};
 use arrow::record_batch::RecordBatch;
 use bytes::Bytes;
 
@@ -81,6 +81,17 @@ pub struct TableStats {
     pub rows: u64,
     pub buffered_rows: usize,
     pub disk_bytes: u64,
+}
+
+/// Column definition for `ALTER TABLE … ADD COLUMN`.
+#[derive(Debug, Clone)]
+pub struct AddColumn {
+    pub ty: TypeSpec,
+    /// `NOT NULL`: rows must provide a value for the column.
+    pub nullable: bool,
+    /// `DEFAULT <literal>`: raw literal text (already unquoted for strings),
+    /// cast to `ty` for the back-fill and for INSERTs that omit the column.
+    pub default: Option<String>,
 }
 
 /// The LessDB engine.
@@ -423,6 +434,17 @@ impl LessEngine {
     pub fn insert(&self, table: &str, batch: RecordBatch) -> Result<usize> {
         let def = self.table(table)?;
         let batch = align_batch(&def.arrow_schema(), batch)?;
+        // NOT NULL is enforced for columns added with `ADD COLUMN … NOT
+        // NULL`; pre-existing NOT NULL columns are reported but not
+        // enforced yet (enabling that is a separate, wider change).
+        for (i, field) in def.schema.fields.iter().enumerate() {
+            if field.enforce_not_null && batch.column(i).null_count() > 0 {
+                return Err(LessError::Engine(format!(
+                    "column '{}' is NOT NULL: NULL values are not allowed",
+                    field.name
+                )));
+            }
+        }
         let rows = batch.num_rows();
         if rows == 0 {
             return Ok(0);
@@ -460,6 +482,18 @@ impl LessEngine {
 
     fn total_buffered_rows(&self) -> usize {
         self.buffers.lock().unwrap().values().map(|b| b.rows).sum()
+    }
+
+    fn row_count(&self, table: &str) -> Result<u64> {
+        let buffered = self
+            .buffers
+            .lock()
+            .unwrap()
+            .get(table)
+            .map_or(0, |b| b.rows as u64);
+        Ok(self.parts(table)?.iter().fold(buffered, |rows, part| {
+            rows.saturating_add(part.meta.row_count)
+        }))
     }
 
     /// Flush a table's in-memory buffer into a new immutable part.
@@ -592,12 +626,14 @@ impl LessEngine {
         Ok(deleted)
     }
 
-    /// `ALTER TABLE … ADD COLUMN <name> <type>`: extend the schema and
-    /// rewrite every part with the new column filled with a default
-    /// (NULL for nullable types, 0/empty otherwise). Buffered rows are
-    /// flushed first. Returns the new column count.
-    pub fn alter_add_column(&self, table: &str, name: &str, ty: TypeSpec) -> Result<usize> {
-        self.alter_schema(table, name, Some(ty))
+    /// `ALTER TABLE … ADD COLUMN <name> <type> [DEFAULT <lit>] [NOT NULL]`:
+    /// extend the schema and rewrite every part with the new column filled
+    /// with the DEFAULT literal (or NULL when there is none). A NOT NULL
+    /// column without a DEFAULT cannot be added to a non-empty table.
+    /// Validate the DEFAULT before flushing buffered rows. Returns the new
+    /// column count.
+    pub fn alter_add_column(&self, table: &str, name: &str, col: AddColumn) -> Result<usize> {
+        self.alter_schema(table, name, Some(col))
     }
 
     /// `ALTER TABLE … DROP COLUMN <name>`: drop a column from the schema
@@ -607,23 +643,43 @@ impl LessEngine {
         self.alter_schema(table, name, None)
     }
 
-    fn alter_schema(&self, table: &str, name: &str, ty: Option<TypeSpec>) -> Result<usize> {
+    fn alter_schema(&self, table: &str, name: &str, add: Option<AddColumn>) -> Result<usize> {
         let mut def = self.table(table)?;
-        self.flush(table)?;
+        // A flush publishes a part, truncates the WAL and may merge or enforce TTL.
         if def.sort_key.iter().any(|c| c == name) || def.unique.iter().any(|c| c == name) {
             return Err(LessError::Engine(format!(
                 "cannot alter column '{name}': it is part of the sort key / UNIQUE columns"
             )));
         }
         let old_schema = def.arrow_schema();
-        let new_fields: Vec<FieldSpec> = match &ty {
-            Some(t) => {
+        match &add {
+            Some(col) => {
                 if def.schema.fields.iter().any(|f| f.name == name) {
                     return Err(LessError::Engine(format!("column '{name}' already exists")));
                 }
-                let mut fields = def.schema.fields.clone();
-                fields.push(FieldSpec::new(name, t.clone()));
-                fields
+                if let Some(lit) = &col.default {
+                    let units = default_offset_units(&col.ty.to_arrow(), lit.len());
+                    if units != 0 {
+                        // Bound all rows, including buffered rows, so any subset
+                        // concatenated for a replacement part still fits.
+                        check_backfill_size(units, self.row_count(table)?)?;
+                    }
+                    default_array(&col.ty, Some(lit), 1)?;
+                } else if !col.nullable {
+                    let rows = self.row_count(table)?;
+                    if rows > 0 {
+                        return Err(LessError::Engine(format!(
+                            "cannot add NOT NULL column '{name}' without a DEFAULT to \
+                             non-empty table '{table}' ({rows} rows); add DEFAULT <value> \
+                             or drop NOT NULL"
+                        )));
+                    }
+                }
+                let mut field = FieldSpec::new(name, col.ty.clone());
+                field.nullable = col.nullable;
+                field.default = col.default.clone();
+                field.enforce_not_null = !col.nullable;
+                def.schema.fields.push(field);
             }
             None => {
                 let before = def.schema.fields.len();
@@ -631,10 +687,9 @@ impl LessEngine {
                 if def.schema.fields.len() == before {
                     return Err(LessError::Engine(format!("column '{name}' does not exist")));
                 }
-                def.schema.fields.clone()
             }
-        };
-        def.schema.fields = new_fields;
+        }
+        self.flush(table)?;
         let new_schema = def.arrow_schema();
 
         let parts_dir = self.catalog.parts_dir(table);
@@ -642,7 +697,7 @@ impl LessEngine {
             let batches = read_part(&dir, None)?;
             let rewritten: Vec<RecordBatch> = batches
                 .into_iter()
-                .map(|b| alter_batch(&old_schema, &new_schema, &b, &ty))
+                .map(|b| alter_batch(&old_schema, &new_schema, &b, add.as_ref()))
                 .collect::<Result<_>>()?;
             let mut opts = self.write_options(&def)?;
             opts.level = part_level(&meta);
@@ -1187,52 +1242,102 @@ pub fn align_batch(table_schema: &Schema, batch: RecordBatch) -> Result<RecordBa
 }
 
 /// Project `batch` (written against `old`) onto `new`, adding the new
-/// column with a type-appropriate default when `ty` is Some, or dropping
-/// the column when `ty` is None.
+/// column filled with `add`'s DEFAULT (or NULL) when `add` is Some, or
+/// dropping the column when it is None.
 fn alter_batch(
     old: &Arc<Schema>,
     new: &Arc<Schema>,
     batch: &RecordBatch,
-    ty: &Option<TypeSpec>,
+    add: Option<&AddColumn>,
 ) -> Result<RecordBatch> {
     let mut cols: Vec<Arc<dyn arrow::array::Array>> = Vec::new();
     for f in new.fields() {
         if let Ok(i) = old.index_of(f.name().as_str()) {
             cols.push(batch.column(i).clone());
-        } else if let Some(t) = ty {
-            cols.push(default_array(t, batch.num_rows())?);
+        } else if let Some(col) = add {
+            cols.push(default_array(
+                &col.ty,
+                col.default.as_deref(),
+                batch.num_rows(),
+            )?);
         }
     }
     Ok(RecordBatch::try_new(new.clone(), cols)?)
 }
 
-/// A default-filled array for a freshly added column.
-fn default_array(ty: &TypeSpec, len: usize) -> Result<Arc<dyn arrow::array::Array>> {
-    use arrow::array::{
-        BooleanArray, Date32Array, Float64Array, Int8Array, Int16Array, Int32Array, Int64Array,
-        StringArray, TimestampMillisecondArray, UInt8Array, UInt16Array, UInt32Array, UInt64Array,
+fn default_offset_units(ty: &DataType, literal_bytes: usize) -> usize {
+    match ty {
+        DataType::Utf8 | DataType::Binary => literal_bytes,
+        // A scalar cast to List produces one child element per row.
+        DataType::List(item) => default_offset_units(item.data_type(), literal_bytes).max(1),
+        _ => 0,
+    }
+}
+
+fn check_backfill_size(units_per_row: usize, rows: u64) -> Result<()> {
+    if (units_per_row as u64).saturating_mul(rows) > i32::MAX as u64 {
+        return Err(LessError::Engine(format!(
+            "DEFAULT is too large to back-fill {rows} rows: exceeds Arrow's i32 offset capacity"
+        )));
+    }
+    Ok(())
+}
+
+/// An array of `len` copies of a column DEFAULT literal, cast to the
+/// column's Arrow type — or `len` NULLs when there is no default. Used for
+/// the `ALTER TABLE … ADD COLUMN` back-fill and to build the default
+/// expression INSERTs use for omitted columns.
+pub fn default_array(
+    ty: &TypeSpec,
+    default: Option<&str>,
+    len: usize,
+) -> Result<Arc<dyn arrow::array::Array>> {
+    use arrow::array::{AsArray, StringArray, UInt32Array, new_null_array};
+    use arrow::datatypes::{Float32Type, Float64Type};
+    let data_type = ty.to_arrow();
+    let Some(lit) = default else {
+        return Ok(new_null_array(&data_type, len));
     };
-    Ok(match ty {
-        TypeSpec::Int8 => Arc::new(Int8Array::from(vec![0i8; len])),
-        TypeSpec::Int16 => Arc::new(Int16Array::from(vec![0i16; len])),
-        TypeSpec::Int32 => Arc::new(Int32Array::from(vec![0i32; len])),
-        TypeSpec::Int64 => Arc::new(Int64Array::from(vec![0i64; len])),
-        TypeSpec::UInt8 => Arc::new(UInt8Array::from(vec![0u8; len])),
-        TypeSpec::UInt16 => Arc::new(UInt16Array::from(vec![0u16; len])),
-        TypeSpec::UInt32 => Arc::new(UInt32Array::from(vec![0u32; len])),
-        TypeSpec::UInt64 => Arc::new(UInt64Array::from(vec![0u64; len])),
-        TypeSpec::Float32 => Arc::new(arrow::array::Float32Array::from(vec![0f32; len])),
-        TypeSpec::Float64 => Arc::new(Float64Array::from(vec![0f64; len])),
-        TypeSpec::Bool => Arc::new(BooleanArray::from(vec![false; len])),
-        TypeSpec::Utf8 => Arc::new(StringArray::from(vec![""; len])),
-        TypeSpec::Date32 => Arc::new(Date32Array::from(vec![0i32; len])),
-        TypeSpec::TimestampMs => Arc::new(TimestampMillisecondArray::from(vec![0i64; len])),
-        other => {
-            return Err(LessError::Engine(format!(
-                "ALTER ADD COLUMN: no default for type {other:?} yet — use Int64/Float64/Utf8/…"
-            )));
-        }
-    })
+    check_backfill_size(lit.len(), 1)?; // Utf8 cast input
+    check_backfill_size(default_offset_units(&data_type, lit.len()), len as u64)?;
+    let bad_cast = |e: arrow::error::ArrowError| {
+        LessError::Engine(format!(
+            "DEFAULT {lit:?} cannot be cast to {}: {e}",
+            ty.name()
+        ))
+    };
+    // Validate even for an empty batch so a bad literal never reaches the
+    // catalog (and therefore never fails later INSERTs). Strict casting:
+    // arrow's default "safe" mode would turn a bad literal into NULL.
+    let opts = arrow::compute::CastOptions {
+        safe: false,
+        ..Default::default()
+    };
+    let one =
+        arrow::compute::cast_with_options(&StringArray::from_iter_values([lit]), &data_type, &opts)
+            .map_err(bad_cast)?;
+    // Infinity in part statistics does not round-trip through JSON.
+    let finite = match data_type {
+        DataType::Float32 => one.as_primitive::<Float32Type>().value(0).is_finite(),
+        DataType::Float64 => one.as_primitive::<Float64Type>().value(0).is_finite(),
+        _ => true,
+    };
+    if !finite {
+        return Err(LessError::Engine(format!(
+            "DEFAULT {lit:?} is not a finite {} value",
+            ty.name()
+        )));
+    }
+    match len {
+        0 => Ok(one.slice(0, 0)),
+        1 => Ok(one),
+        // Repeat the typed value without building an expanded string cast input.
+        _ => Ok(arrow::compute::take(
+            one.as_ref(),
+            &UInt32Array::from_value(0, len),
+            None,
+        )?),
+    }
 }
 
 #[cfg(test)]
@@ -1831,6 +1936,79 @@ mod tests {
         // 15 rows > 10 -> flushed
         let stats = engine.stats("auto").unwrap();
         assert!(stats.rows > 0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn default_array_rejects_nonfinite_floats() {
+        for ty in [TypeSpec::Float32, TypeSpec::Float64] {
+            for lit in ["inf", "-inf", "NaN", "Infinity"] {
+                let err = default_array(&ty, Some(lit), 1).unwrap_err();
+                assert!(err.to_string().contains("not a finite"), "{lit}: {err}");
+            }
+            let err = default_array(&ty, Some("1e400"), 1).unwrap_err();
+            assert!(err.to_string().contains("DEFAULT"), "{err}");
+        }
+    }
+
+    #[test]
+    fn default_backfill_size_is_checked_without_allocating() {
+        let limit = i32::MAX as u64;
+        check_backfill_size(1, limit).unwrap();
+        check_backfill_size(2, limit / 2).unwrap();
+        let err = check_backfill_size(2, limit / 2 + 1).unwrap_err();
+        assert!(err.to_string().contains("i32 offset capacity"), "{err}");
+        assert!(check_backfill_size(2, u64::MAX).is_err());
+        // UUID is Utf8 too; use a multibyte character to check byte length.
+        for ty in [
+            TypeSpec::Utf8,
+            TypeSpec::Uuid,
+            TypeSpec::Array(Box::new(TypeSpec::Utf8)),
+        ] {
+            let err = default_array(&ty, Some("é"), (limit / 2 + 1) as usize).unwrap_err();
+            assert!(err.to_string().contains("i32 offset capacity"), "{err}");
+        }
+        let err = default_array(
+            &TypeSpec::Array(Box::new(TypeSpec::Utf8)),
+            Some(""),
+            limit as usize + 1,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("i32 offset capacity"), "{err}");
+    }
+
+    #[test]
+    fn alter_validates_default_before_flushing_buffered_rows() {
+        let (engine, dir) = temp_engine();
+        engine
+            .create_table(def("alt", EngineKind::Firefly))
+            .unwrap();
+        engine
+            .insert("alt", batch(vec![1], vec!["a"], vec![1.0]))
+            .unwrap();
+        assert_eq!(engine.buffered_rows().unwrap(), 1);
+        assert!(engine.parts("alt").unwrap().is_empty());
+        let schema = engine.table("alt").unwrap().arrow_schema();
+        let wal_path = engine.wal.path_for("alt");
+        let wal_before = std::fs::read(&wal_path).unwrap();
+        let err = engine
+            .alter_add_column(
+                "alt",
+                "bad",
+                AddColumn {
+                    ty: TypeSpec::Int64,
+                    nullable: true,
+                    default: Some("not a number".into()),
+                },
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("DEFAULT"), "{err}");
+        assert_eq!(engine.buffered_rows().unwrap(), 1);
+        assert!(engine.parts("alt").unwrap().is_empty());
+        assert_eq!(engine.table("alt").unwrap().arrow_schema(), schema);
+        assert_eq!(std::fs::read(wal_path).unwrap(), wal_before);
+        engine.flush("alt").unwrap();
+        assert_eq!(read_ids_of(&engine, "alt"), vec![1]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }
