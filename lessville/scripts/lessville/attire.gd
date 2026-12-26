@@ -36,6 +36,42 @@ static func minute_of_day(clock: Dictionary, fallback: int = 0) -> int:
 	return fallback % 1440
 
 
+## Build the logical agent fixture a case describes. Views adapt travel and
+## pose for their own drawing (render_attire.gd does the town seating/travel
+## part); tests and renders share these fields so both measure one fixture.
+static func agent_from_case(spec: Dictionary) -> Dictionary:
+	var cid := String(spec.get("character", ""))
+	return {
+		"id": cid,
+		"name": cid.capitalize(),
+		"location": String(spec.get("location", "")),
+		"station": String(spec.get("station", "")),
+		"activity": String(spec.get("activity", "")),
+		"activity_kind": String(spec.get("activity_kind", "")),
+		"travel": spec.get("travel"),
+		"minute": int(spec.get("minute", 0)),
+	}
+
+
+static func clock_from_case(spec: Dictionary) -> Dictionary:
+	var minute := int(spec.get("minute", 0))
+	var label := String(spec.get("label", ""))
+	if label == "":
+		label = "%02d:%02d" % [minute / 60, minute % 60]
+	return {
+		"minute": 1440 + minute,
+		"day": 2,
+		"minute_of_day": minute % 1440,
+		"label": label,
+		"paused": true,
+		"speed": 1,
+	}
+
+
+static func case_inputs(spec: Dictionary) -> Dictionary:
+	return {"agent": agent_from_case(spec), "clock": clock_from_case(spec)}
+
+
 static func _is_terrace(station: String, mdl: Dictionary) -> bool:
 	var s := station.strip_edges().to_lower()
 	if s == "":

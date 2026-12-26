@@ -2,7 +2,8 @@ extends SceneTree
 ## BL-0167 / BL-0148 step 2b G4 gallery: render the town at busy zebra moments
 ## of the seeded crossing sim (test/crossing_sim.gd), deterministic per seed.
 ## Env: CROSS_OUT (dir), CROSS_SEED, CROSS_TIMES ("t1,t2" sim seconds; default:
-## first 3 busy moments in the first CROSS_SCAN s), CROSS_STRIP (frames, 0.25 s apart).
+## first 3 busy moments in the first CROSS_SCAN s), CROSS_STRIP (frames, 0.25 s apart),
+## CROSS_MINUTE (sim clock minute of day, default 750 = 12:30).
 ## Writes frame-<t>.png (1536x1024, map px == image px) and crossings-meta.json.
 const TownView = preload("res://scripts/lessville/town_view.gd")
 const Sim = preload("res://test/crossing_sim.gd")
@@ -58,7 +59,7 @@ func _run() -> void:
 			vp.add_child(tv)
 			await process_frame
 			tv.set_process(false)
-			var r2: Dictionary = Sim.run(tv, {"seed": seed, "seconds": t, "settle": 0.0, "minute": 750.0})
+			var r2: Dictionary = Sim.run(tv, {"seed": seed, "seconds": t, "settle": 0.0, "minute": float(_env("CROSS_MINUTE", "750"))})
 			tv.state["clock"]["paused"] = true
 			tv.queue_redraw()
 			for _j in 3:

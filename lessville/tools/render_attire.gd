@@ -1,12 +1,30 @@
 extends SceneTree
 ## Headless Town / interior captures for BL-0148 step 3 attire cases.
+##
+## For each case Godot draws the real scene and exports what that draw used:
+## the resolved frame, the Texture2D, its layers, rect and flip. A second
+## transparent SubViewport renders that exact texture unflipped at native
+## size, so the Python pixel check measures Godot output rather than a source
+## PNG or a resized scene crop. Missing metadata or images fail the render.
 const TownView = preload("res://scripts/lessville/town_view.gd")
 const InteriorView = preload("res://scripts/lessville/interior_view.gd")
 const Atmosphere = preload("res://scripts/lessville/world_atmosphere.gd")
 const Attire = preload("res://scripts/lessville/attire.gd")
 
+
+## Draws one texture at native size into a transparent viewport pass.
+class CharPass extends Control:
+	var tex: Texture2D
+
+	func _draw() -> void:
+		if tex == null:
+			return
+		draw_texture_rect(tex, Rect2(Vector2.ZERO, tex.get_size()), false)
+
+
 var _cases: Array = []
 var _out := ""
+var _failures := 0
 
 
 func _initialize() -> void:
@@ -35,7 +53,7 @@ func _run() -> void:
 	f.store_string(JSON.stringify({"cases": state_out}, "\t"))
 	f.close()
 	print("[attire-render] wrote %s (%d cases)" % [_out, state_out.size()])
-	quit(0)
+	quit(1 if _failures > 0 else 0)
 
 
 func _capture_case(spec: Dictionary) -> Dictionary:
@@ -56,100 +74,91 @@ func _capture_case(spec: Dictionary) -> Dictionary:
 		elif String(agent.get("id")) == "lin":
 			st["agents"].append(_extra("maya", "cafe", "till", "Running the counter", int(spec.get("minute", 0))))
 			st["agents"].append(_extra("bo", "cafe", "espresso", "Pulling espresso shots", int(spec.get("minute", 0)), "serving"))
-	var rec := {"id": cid, "layers": Attire.layers_for(agent, clock), "view": view, "character": String(agent.get("id"))}
+	var rec := {"id": cid, "view": view, "character": String(agent.get("id"))}
 	var captured: Dictionary
 	if view == "town":
 		captured = await _capture_town(st, agent)
 	else:
 		captured = await _capture_interior(String(agent.get("location")), st, agent)
+	# The seat InteriorView bound the captured agent to on this draw, read from
+	# its live placement table. The render checks require the pinned seat ids
+	# instead of rebuilding the draw rect from the catalog.
+	rec["seat_id"] = String(captured.get("seat_id", ""))
 	var img: Image = captured.get("img")
-	var outfit: Dictionary = captured.get("outfit", {})
+	var meta: Dictionary = captured.get("character", {})
 	var case_dir := "%s/%s" % [_out, cid]
 	DirAccess.make_dir_recursive_absolute(case_dir)
 	if img == null:
-		push_error("attire-render: no image for %s (need an X11/OpenGL driver, not dummy headless)" % cid)
-		print("[attire-render] %s FAILED no image" % cid)
+		_fail(cid, "no image (need an X11/OpenGL driver, not dummy headless)")
 		return rec
-	var view_path := "%s/view.png" % case_dir
-	var err := img.save_png(view_path)
-	rec["view_png"] = view_path
+	var view_rel := "%s/view.png" % cid
+	var err := img.save_png("%s/%s" % [_out, view_rel])
 	if err != OK:
-		push_error("attire-render: save_png %s -> %s" % [view_path, error_string(err)])
-	rec["frame"] = String(outfit.get("frame", ""))
-	rec["base_frame"] = String(outfit.get("base_frame", ""))
-	if outfit.get("layers") is Dictionary:
-		rec["layers"] = outfit["layers"]
-	var crop_rect: Rect2 = outfit.get("rect", Rect2())
-	if crop_rect.size.x > 4 and crop_rect.size.y > 4:
+		_fail(cid, "save_png %s -> %s" % [view_rel, error_string(err)])
+	rec["view_png"] = view_rel
+	# What the draw actually used. These are the layers and frame the checks
+	# compare against the pinned config expectations.
+	var layers: Variant = meta.get("layers")
+	if not (layers is Dictionary):
+		_fail(cid, "captured_character missing layers")
+		layers = {}
+	rec["layers"] = layers
+	rec["frame"] = String(meta.get("frame", ""))
+	rec["base_frame"] = String(meta.get("base_frame", ""))
+	rec["flip"] = bool(meta.get("flip", false))
+	if String(rec["frame"]) == "":
+		_fail(cid, "captured_character missing drawn frame")
+	var r: Rect2 = meta.get("rect", Rect2())
+	rec["rect"] = [r.position.x, r.position.y, r.size.x, r.size.y]
+	if r.size.x > 4.0 and r.size.y > 4.0:
 		var pad := 20.0
-		var r := Rect2(crop_rect.position - Vector2(pad, pad), crop_rect.size + Vector2(pad, pad) * 2.0)
-		r = r.intersection(Rect2(Vector2.ZERO, Vector2(img.get_width(), img.get_height())))
-		if r.size.x > 4 and r.size.y > 4:
-			var cropped := img.get_region(Rect2i(Vector2i(r.position), Vector2i(r.size)))
+		var cr := Rect2(r.position - Vector2(pad, pad), r.size + Vector2(pad, pad) * 2.0)
+		cr = cr.intersection(Rect2(Vector2.ZERO, Vector2(img.get_width(), img.get_height())))
+		if cr.size.x > 4.0 and cr.size.y > 4.0:
+			var cropped := img.get_region(Rect2i(Vector2i(cr.position), Vector2i(cr.size)))
 			cropped.resize(maxi(cropped.get_width() * 4, 8), maxi(cropped.get_height() * 4, 8), Image.INTERPOLATE_NEAREST)
-			var crop_path := "%s/crop@4x.png" % case_dir
-			cropped.save_png(crop_path)
-			rec["crop"] = crop_path
-	print("[attire-render] %s frame=%s layers=%s" % [cid, rec.get("frame"), rec.get("layers")])
+			var crop_rel := "%s/crop@4x.png" % cid
+			cropped.save_png("%s/%s" % [_out, crop_rel])
+			rec["crop"] = crop_rel
+	# The exact texture the draw selected, unflipped at native size before any
+	# scene grade. The classifiers assume authored orientation; `flip` is
+	# recorded above for review.
+	var tex: Texture2D = meta.get("texture") as Texture2D
+	if tex == null:
+		_fail(cid, "captured_character missing texture for frame %s" % rec["frame"])
+		return rec
+	var pass_img: Image = await _character_pass(tex)
+	if pass_img == null or pass_img.get_used_rect().size.x <= 0 or pass_img.get_used_rect().size.y <= 0:
+		_fail(cid, "character pass is empty for frame %s" % rec["frame"])
+		return rec
+	var pass_rel := "%s/character.png" % cid
+	var perr := pass_img.save_png("%s/%s" % [_out, pass_rel])
+	if perr != OK:
+		_fail(cid, "save_png %s -> %s" % [pass_rel, error_string(perr)])
+	rec["character_png"] = pass_rel
+	print("[attire-render] %s frame=%s flip=%s layers=%s" % [cid, rec.get("frame"), rec.get("flip"), rec.get("layers")])
 	return rec
 
 
-func _query_outfit(view: String, st: Dictionary, agent: Dictionary) -> Dictionary:
-	# Rebuild a short-lived view just to ask debug_outfit / drawn rect.
-	if view == "town":
-		# The capture already discarded the view; report from the model + a fresh view.
-		var tv: Control = TownView.new()
-		tv.size = Vector2(1536, 1024)
-		root.add_child(tv)
-		tv.set_state(st)
-		tv.queue_redraw()
-		# Can't await here easily; the rect may be empty. Frame is still valid.
-		var out: Dictionary = tv.debug_outfit(agent, {})
-		# Prefer a live pose if the agent is visible.
-		if tv.has_method("agent_pose"):
-			var pose: Dictionary = tv.agent_pose(agent, 0, float(st["clock"].get("minute", 0)))
-			if not pose.is_empty():
-				out = tv.debug_outfit(agent, pose)
-		if tv._drawn_agents.has(String(agent.get("id"))):
-			out["rect"] = tv._drawn_agents[String(agent.get("id"))]
-		tv.queue_free()
-		return out
-	var iv: Control = InteriorView.new()
-	iv.size = Vector2(768, 512)
-	root.add_child(iv)
-	iv.state = st
-	iv.open(String(agent.get("location")))
-	# Positions are assigned in open / process. Give it a moment via the caller.
-	var out2: Dictionary = iv.debug_outfit(agent)
-	if iv._iv.has(String(agent.get("id"))):
-		var v: Dictionary = iv._iv[String(agent.get("id"))]
-		var pos: Vector2 = v.get("pos", Vector2.ZERO)
-		# Interior sprites are drawn at ~1.0 scale around the hip/feet. Approximate a rect.
-		out2["rect"] = Rect2(pos * (iv.size.x / 768.0) + Vector2(-40, -90), Vector2(80, 110))
-	iv.queue_free()
-	return out2
+func _fail(cid: String, why: String) -> void:
+	_failures += 1
+	push_error("attire-render: %s %s" % [cid, why])
+	print("[attire-render] %s FAILED %s" % [cid, why])
 
 
 func _agent(spec: Dictionary) -> Dictionary:
-	var a := {
-		"id": String(spec.get("character")),
-		"name": String(spec.get("character")).capitalize(),
-		"location": String(spec.get("location")),
-		"station": String(spec.get("station", "")),
-		"activity": String(spec.get("activity", "")),
-		"activity_kind": String(spec.get("activity_kind", "")),
-		"travel": spec.get("travel"),
-		"pose": "seat" if String(spec.get("station", "")).contains("bench") or String(spec.get("station", "")).contains("table") or String(spec.get("station", "")) == "dining" or String(spec.get("station", "")) == "living" else "stand",
-	}
+	var a := Attire.agent_from_case(spec)
+	var station := String(a.get("station"))
+	a["pose"] = "seat" if station.contains("bench") or station.contains("table") or station == "dining" or station == "living" else "stand"
 	# Town seating: park/bus_stop locations sit the agent.
-	if String(a["station"]) == "park_bench":
+	if station == "park_bench":
 		a["location"] = "park"
 		a["pose"] = "seat"
-	elif String(a["station"]) == "bus_bench":
+	elif station == "bus_bench":
 		a["location"] = "bus_stop"
 		a["pose"] = "seat"
-	elif String(a["location"]) == "town" and a.get("travel") is Dictionary:
-		var tr: Dictionary = a["travel"]
+	elif String(a.get("location")) == "town" and a.get("travel") is Dictionary:
+		var tr: Dictionary = (a["travel"] as Dictionary).duplicate()
 		# Travel windows must use the same absolute clock as state.clock.minute (day 2).
 		var md := int(spec.get("minute", 0))
 		var abs_min := 1440 + md
@@ -167,16 +176,7 @@ func _extra(id: String, loc: String, station: String, act: String, minute: int, 
 
 
 func _clock(spec: Dictionary) -> Dictionary:
-	var minute := int(spec.get("minute", 0))
-	var day := 2
-	var clock := {
-		"minute": (day - 1) * 1440 + minute,
-		"day": day,
-		"minute_of_day": minute,
-		"label": String(spec.get("label", "")) if String(spec.get("label", "")) != "" else "%02d:%02d" % [minute / 60, minute % 60],
-		"paused": true,
-		"speed": 1,
-	}
+	var clock := Attire.clock_from_case(spec)
 	var snap: Dictionary = Atmosphere.snapshot(clock)
 	if bool(snap.get("raining", false)):
 		clock["raining"] = true
@@ -189,45 +189,88 @@ func _capture_town(st: Dictionary, agent: Dictionary) -> Dictionary:
 	var tv: Control = TownView.new()
 	tv.size = Vector2(1536, 1024)
 	tv.reduced_motion = false
+	tv.capture_character = String(agent.get("id"))
 	vp.add_child(tv)
 	await process_frame
 	tv.set_state(st)
 	if tv.has_method("set_debug_anim"):
 		tv.call("set_debug_anim", 0.35)
 	tv.queue_redraw()
+	var meta: Dictionary = {}
 	for _i in 10:
 		await process_frame
+		meta = tv.captured_character
+	# Entering agents start transparent; give the draw time to show them.
+	if meta.is_empty():
+		for _i in 20:
+			await process_frame
+			meta = tv.captured_character
+			if not meta.is_empty():
+				break
 	var img: Image = vp.get_texture().get_image()
-	var pose: Dictionary = tv.agent_pose(agent, 0, float(st["clock"].get("minute", 0)))
-	var outfit: Dictionary = tv.debug_outfit(agent, pose)
-	if tv._drawn_agents.has(String(agent.get("id"))):
-		outfit["rect"] = tv._drawn_agents[String(agent.get("id"))]
 	vp.queue_free()
 	await process_frame
-	return {"img": img, "outfit": outfit}
+	return {"img": img, "character": meta}
 
 
 func _capture_interior(loc: String, st: Dictionary, agent: Dictionary) -> Dictionary:
 	var vp := _make_vp(Vector2i(768, 512))
 	var iv: Control = InteriorView.new()
 	iv.size = Vector2(768, 512)
+	iv.capture_character = String(agent.get("id"))
 	vp.add_child(iv)
 	await process_frame
 	iv.state = st
 	iv.open(loc)
 	iv.queue_redraw()
+	var meta: Dictionary = {}
 	for _i in 24:
 		await process_frame
+		meta = iv.captured_character
+	# Entering agents start transparent; give the draw time to show them.
+	if meta.is_empty():
+		for _i in 36:
+			await process_frame
+			meta = iv.captured_character
+			if not meta.is_empty():
+				break
 	var img: Image = vp.get_texture().get_image()
-	var outfit: Dictionary = iv.debug_outfit(agent)
-	if iv._iv.has(String(agent.get("id"))):
-		var v: Dictionary = iv._iv[String(agent.get("id"))]
-		var pos: Vector2 = v.get("pos", Vector2.ZERO)
-		var s := iv.size.x / 768.0
-		outfit["rect"] = Rect2(pos * s + Vector2(-48, -100) * s, Vector2(96, 120) * s)
+	# The seat the captured agent was placed on at capture time.
+	var seat_id := ""
+	var live: Variant = iv.get("_iv")
+	if live is Dictionary:
+		var stored: Variant = (live as Dictionary).get(String(agent.get("id")), null)
+		if stored is Dictionary:
+			seat_id = String((stored as Dictionary).get("seat_id", ""))
 	vp.queue_free()
 	await process_frame
-	return {"img": img, "outfit": outfit}
+	return {"img": img, "character": meta, "seat_id": seat_id}
+
+
+## Render one texture into a transparent SubViewport at its native size.
+## Integer 1:1 drawing (no scene tint, no flip) preserves the authored
+## pixels the detectors expect.
+func _character_pass(tex: Texture2D) -> Image:
+	var sz := tex.get_size()
+	var vp := SubViewport.new()
+	vp.size = Vector2i(maxi(int(sz.x), 1), maxi(int(sz.y), 1))
+	vp.transparent_bg = true
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.render_target_clear_mode = SubViewport.CLEAR_MODE_ALWAYS
+	root.add_child(vp)
+	var drawer := CharPass.new()
+	drawer.size = Vector2(vp.size)
+	drawer.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	drawer.tex = tex
+	vp.add_child(drawer)
+	drawer.queue_redraw()
+	for _i in 3:
+		await process_frame
+	var img: Image = vp.get_texture().get_image()
+	vp.queue_free()
+	await process_frame
+	return img
 
 
 func _make_vp(sz: Vector2i) -> SubViewport:

@@ -1,14 +1,11 @@
 # Lessville implementation notes (working file)
 
-Project: <project-root> (Godot 4.7.2 generic starter, Cloud; PORT=3000 HOST=0.0.0.0).
-Game runtime: <local-path>
-Blueprint gbp_f36ab28147904ceec086a1e6 approved rev 3: max_effort ("Standard effort"), hybrid assets, no mockups, no online features. English only.
-Delivery: npm run check -> node $GAME_RUNTIME/save-release.mjs -> npm run check -- --pack -> push exact SHA -> GET game/sharing/releases/<sha>.
-Need: loading screen (web/loading.html), favicon + OG cover (read game-sharing.md), config/build true/site check.
+Project: Lessville, built from the Godot 4.7.2 generic starter.
+The Manus Node verification and release workflow was retired in slice 2. Run `tools/godot_check.sh` and see [developer commands](DEV-COMMANDS.md) for export and backend checks.
 
 ## Architecture
 - backend/agentd (Rust, axum, path deps on <lessdb-source-root> crates less-engine/less-query/less-common). Embedded LessDB engine is the single directory owner. Owns deterministic simulation + agent policies; every memory/message/decision/event is a LessDB SQL INSERT; recall uses SQL SELECT with ACL subquery on lv_scope_members. SQL log ring buffer exposed to UI.
-- Godot client = renderer/observer; polls GET /api/state; POST /api/control, /api/nudge, /api/reset; GET /api/agent/:id, /api/memory/:id, /api/tables, /api/boundaries. CORS *. Port 8790, public via <sandbox-preview-url> . If unreachable: honest "LessDB service offline" screen.
+- Godot client = renderer/observer; polls GET /api/state; POST /api/control, /api/nudge, /api/reset; GET /api/agent/:id, /api/memory/:id, /api/tables, /api/boundaries. Port 8790. If unreachable: "LessDB service offline".
 - Backend dir needs .gdignore; CARGO_TARGET_DIR outside project; CARGO_HOME=<cargo-cache> offline.
 
 ## LessDB SQL facts
@@ -39,26 +36,23 @@ Edges: A-B B-C B-W C-D D-F F-E F-G G-H H-I I-J H-X C-K K-N K-L L-M M-H K-SW SW-S
 Indoor (home/office/cafe) agents hidden on map -> badge + close-up interior overlay. Outdoor park/bus_stop drawn. Offmap exits: grocery/gym->X, trail->S, bo away->W, lin away/school via bus.
 Road: y 735-895, bus lane near stop y~790; bus stop x~480. Lamps at (140,560),(515,215),(1150,580),(1435,580),(325,880),(1190,880),(1390,880).
 Layout plan: logical 1600x900, stretch canvas_items keep. Top bar 56px; town 1040x693 at (0,56); places strip below; right panel 560 wide: roster + tabs Story/Agent/LessDB/Truth.
-Starter: keep autoloads (ManusFontTheme, SaveStore, I18n, TuningStore, AudioDirector, TuningBridge). Fonts res://assets/template/fonts/ui_{regular,medium,bold}.tres, display/ dir. Replace maze scripts; test_suite expect string in game-verification.json.
+Starter: keep autoloads (ManusFontTheme, SaveStore, I18n, TuningStore, AudioDirector, TuningBridge) and the bundled UI fonts. Verify the Lessville adaptation with `tools/godot_check.sh`.
 Backend build: cargo build --offline --release (tokio 'signal' feature removed: signal-hook-registry not cached). Binary at <lessdb-target>/release/lessville-agentd.
 
 ## Progress (2026-10-08 09:34)
-- Backend built: <lessdb-target>/release/lessville-agentd; running as service job on 0.0.0.0:8790, data /data, log <project-root>-agentd.log. Public URL <sandbox-preview-url> (CORS *). Verified day-1 storyline (restock, consent ask, errand dedupe, table hold, bus delay) with 0 SQL errors. Article fix ("an oat latte") in sim.rs needs rebuild.
-- Client written: scripts/main.gd, scripts/lessville/{api_client,town_view,interior_view,ui_kit}.gd; config/lessville.json api_base. Maze scripts/shaders removed. project.godot: 1600x900 keep, name Lessville.
-- TODO: new test/test_suite.gd (expect "[lessville-tests] PASS:" in game-verification.json), tools/verify_exported_pack.gd for Lessville, tuning.json trim (maze ids), localization keys, icon (config/icon still runner.png), loading shell web/loading.html, game-sharing.json/OG, npm run check, preview build, native capture, save-release, push.
+- Backend built and exercised against an embedded database. Verified day-1 restock, consent request, errand deduplication, table hold and bus delay with zero SQL errors.
+- Client written: scripts/main.gd, scripts/lessville/{api_client,town_view,interior_view,ui_kit}.gd; config/lessville.json api_base. The original maze scripts and shaders were removed. project.godot: 1600x900 keep, name Lessville.
+- At this checkpoint, the test suite, pack check, tuning, localization, icon, loading shell, sharing assets, preview and release work remained. The Manus Node verifier and release workflow were retired in slice 2.
 
 ## Progress (09:49)
-- npm run check passes (58 checks incl. live service); game-verification.json expects "[lessville-tests] PASS:".
+- The then-current Manus verifier passed 58 checks, including a live-service probe. It was retired in slice 2; the current gate is `tools/godot_check.sh`.
 - Browser: Godot canvas is 1280x1100 real; browser_click needs real coords (screenshot 893x768 × 1.433). Verified title, town, Mind, provenance modal, café interior, bus, rain.
 - Day-2 consequences verified from stored rows: Lin takes 07:40 bus (mem #10), Bo starts usual (mem #12), Ama dedupes errand, Ama park-not-trail (mem #16).
-- Service now job on agentd-svc3; resumes from LessDB on restart ("Resumed Day 3 ..." verified).
+- Verified that the service resumes from LessDB on restart.
 - Remaining: visual coverage refresh with rendered evidence, icon, loading shell, sharing, save-release, report.
 
 ## Cloudflare deployment facts (2026-10-08)
-- Account <cloudflare-account-id> ("LessDB Cloudflare account"); zone lessdb.dev id <cloudflare-zone-id> (Free plan, active). Pages project `lessdb` owns lessdb.dev apex — do not touch. ville.lessdb.dev unused.
-- Token CLOUDFLARE_API_TOKEN: Workers scripts, Containers, R2, Pages, workers/domains OK. DNS read and Workers AI REST = auth error (use AI binding in Worker).
-- Existing workers/containers/buckets (controlzero*, cz-recall-dev, the-local-node, lessdb-downloads, lessdb-shared*) must not be touched.
-- R2 bucket `lessville-data` created. R2 S3 connector "Cloudflare R2 S3 API" (uid c8c37e6d-0975-4bde-8501-d3158c2a8bcb) env R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY — user had not entered values yet at 14:43. Endpoint https://<cloudflare-account-id>.r2.cloudflarestorage.com region auto.
+- The public deployment uses a dedicated Worker and an R2 bucket for checkpoints. Configure the account and credentials outside the checkout; the Worker uses its R2 and AI bindings.
 - Docker works in sandbox (`sudo dockerd` started manually, v29.1.3).
 - User decisions: Workers AI `@cf/meta/llama-3.1-8b-instruct-fp8-fast`, HARD daily budget 9500 neurons (UTC day); R2 persistence; public = observer-only (no pause/speed/nudge/reset). Disclaimer text: fictional research simulation, characters not real people, resemblance coincidental, studies how agents evolve over time with long-term memory powered by LessDB.
 - Pricing (https://developers.cloudflare.com/workers-ai/platform/pricing/): llama-3.1-8b-instruct-fp8-fast 4119 neurons/M input tokens, 34868 neurons/M output tokens; free 10k neurons/day; $0.011/1k neurons above.
@@ -75,7 +69,7 @@ Backend build: cargo build --offline --release (tokio 'signal' feature removed: 
 - TODO deploy: backend/cloudflare worker (assets + container + /internal/llm with Budget DO 9500 neurons/UTC day + rate limit + headers + cron keepalive), Dockerfile, R2 creds check.
 
 ## Deploy progress 15:12
-- R2 S3 key values were never entered (env vars empty) → checkpoint transport switched to Worker route /internal/ckpt/<latest|hourly/N>.tar.gz using R2 binding BUCKET=lessville-data, prefix lessville/v1/. Container env: LESSVILLE_CKPT_URL, LESSVILLE_LLM_URL, LESSVILLE_INTERNAL_KEY (Worker secret INTERNAL_KEY, ≥32 chars), LESSVILLE_PUBLIC=1, CHECKPOINT_SECS=60.
+- Checkpoint transport uses the Worker's `/internal/ckpt/` route and its R2 binding. The service reads `LESSVILLE_CKPT_URL`, `LESSVILLE_LLM_URL`, `LESSVILLE_INTERNAL_KEY`, `LESSVILLE_PUBLIC` and `CHECKPOINT_SECS` from its environment.
 - Deploy dir: <project-root>/deploy/cloudflare (wrangler.jsonc, src/index.ts, container/Dockerfile ubuntu:24.04 + curl; binary copied to container/lessville-agentd; game web build copied to public/). deploy/.gdignore present.
 - Docs (https://developers.cloudflare.com/containers/get-started/ , /containers/container-class/): Container class fields defaultPort, sleepAfter (default 10m), envVars, pingEndpoint (default "ping"; set "localhost/api/health"), enableInternet default true; getContainer(ns, name).fetch; image must be linux/amd64; first deploy needs several minutes provisioning. `exports` and `migrations` cannot be combined (using migrations new_sqlite_classes).
 - @cloudflare/containers latest = 0.3.7. wrangler 4.148.0. Docker 29.1.3 running in sandbox.
@@ -85,12 +79,12 @@ Backend build: cargo build --offline --release (tokio 'signal' feature removed: 
 - Local mock drill (deploy/mock_gateway.py) passed: public 403s, phrase calls ~410 chars ≈1.26 neurons, budget exhaustion → rules only + "skipped" rows, R2-route checkpoint upload + restore on wiped disk.
 - FOUND: LessDB UNIQUE is eventually exact (docs/DESIGN-DECISIONS.md D6; tests/sqllogictest/05_uniqueness.slt "Duplicate keys across parts are visible until OPTIMIZE"). lv_kv had 2 'world' rows → resume picked an older snapshot → id reuse + replayed events (duplicate mem:15). Fix in main.rs: collapse() = engine.flush+engine.optimize on lv_kv/lv_agent_state before resume and before every checkpoint archive; snapshot read ORDER BY sim_minute DESC LIMIT 1; id counters raised to MAX(id). Also: embedded LessSession SQL has no OPTIMIZE statement (only CLI TUI special-cases it) → LessDB gap.
 - llm.rs: context rows dedup by id; shared memories attributed "Ama, family: ...".
-- Release: `node "$GAME_RUNTIME/save-release.mjs" --message ...` produces site/ (publish output); `npm run check -- --pack`; push exact SHA to main. Cloudflare public/ = copy of site/.
+- The Manus release checkpoint produced the `site/` output that Cloudflare copied to `public/`. That Node release and pack verification workflow was retired in slice 2.
 
 
 ## Release v2.1.0
 - Title-screen tips now describe passive observation and context retrieval; they no longer imply public nudges are available.
-- Public version label is rendered in the title screen and set in `package.json` and `project.godot`.
+- The public version label was rendered on the title screen and recorded in the root Node manifest and `project.godot`; the Node manifest was retired in slice 2.
 - SQL observer entries shorten only the displayed SQL text to 480 characters; LessDB receives the complete statement. World checkpoints retain the newest 20 feed items because full history is stored in LessDB tables.
 - The live Cloudflare rollout completed after a cache-busting container image update; the service restored from R2 and public observer mode remained active.
 

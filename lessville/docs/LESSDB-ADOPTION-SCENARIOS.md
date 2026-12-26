@@ -321,13 +321,13 @@ issue a robot command. The concrete event-to-envelope bridge is documented in
 The first four scenarios also have executable LessVille backend fixtures:
 
 ```bash
-npm run scenario:test
+tools/run_agent_scenarios.sh
 ```
 
 Run only SC-03 when iterating on temporal validity and spatial freshness:
 
 ```bash
-npm run scenario:sc03
+tools/run_agent_scenarios.sh sc03_temporal_expiry
 ```
 
 SC-03 proves that an expired spatial observation is omitted from the bounded
@@ -338,32 +338,20 @@ Run the executable SC-04 zero-day extension when testing hostile content across
 explicit swarm scopes:
 
 ```bash
-npm run scenario:sc04
+tools/run_agent_scenarios.sh sc04_zero_day_payload
 ```
 
 The alpha grant may inspect the hostile row as untrusted data; beta and
 unrelated agents must receive no row and no automatic cross-scope copy. This
 is an application-layer scope test, not native instruction sanitization.
 
-Run the local traffic and signal chaos harness against a fresh backend:
+Run the local traffic and signal chaos harness against a fresh backend using
+the [developer commands](DEV-COMMANDS.md#backend-regressions). It checks x1/x4/x8
+operation, stable identities, bounded route positions, same-lane separation and
+no red/amber junction crossing. It is not a capacity certification.
 
-```bash
-npm run scenario:traffic-chaos
-```
-
-It checks x1/x4/x8 operation, stable identities, bounded route positions,
-same-lane separation and no red/amber junction crossing. It is a safety
-invariant regression, not a capacity certification.
-
-Run the proposal-only embodied injection test:
-
-```bash
-npm run security:injection:test
-```
-
-It records adversarial observations for Reachy Mini and MicroDuck simulator
-profiles, verifies duplicate replay idempotency and reconciles both proposals
-as denied. It deliberately sends no robot, daemon, actuator or policy command.
+The proposal-only embodied injection harness was retired in slice 2;
+see [Retired in slice 2](RETIRED-IN-SLICE2.md).
 
 The test-only harness opens a fresh embedded LessDB directory, seeds the
 scenario rows, calls the real bounded context broker, checks source rows and

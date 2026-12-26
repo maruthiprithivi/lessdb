@@ -1,5 +1,4 @@
 extends Control
-const Scale = preload("res://scripts/lessville/world_scale.gd")
 const Atmosphere = preload("res://scripts/lessville/world_atmosphere.gd")
 ## Close-up of one place, drawn from the same service snapshot as the town.
 ## Characters enter at the door, walk to the station their stored activity implies
@@ -51,6 +50,11 @@ var _tex := {}
 var _anim := 0.0
 var _iv := {}  # id -> {pos, target, dir, alpha, leaving}
 var _last_frame := {}  # id -> last texture key that actually existed
+## Debug capture for the seat render checks: set to an agent id before a draw and
+## read captured_character after it. The real _draw fills it with the texture and
+## rect it actually used for that agent; every _draw starts by clearing it.
+var capture_character := ""
+var captured_character: Dictionary = {}
 
 
 func _ready() -> void:
@@ -323,6 +327,7 @@ func _talking(a: Dictionary) -> bool:
 
 
 func _draw() -> void:
+	captured_character = {}
 	if location == "":
 		return
 	var s := size.x / 768.0
@@ -341,11 +346,11 @@ func _draw() -> void:
 		var walking := false
 		for a: Dictionary in state.get("agents", []):
 			var pr: Variant = a.get("presence")
-			if pr is Dictionary and (pr as Dictionary).get("companion") == "mochi":
+			if pr is Dictionary and String((pr as Dictionary).get("companion", "")) == "mochi":
 				walking = true
 		if not walking:
 			var dt: Texture2D = _tex["mochi_3"] if int(_anim) % 5 == 0 else _tex["mochi"]
-			draw_texture_rect(dt, Rect2(Vector2(85, 372) * s - Vector2(36, 52) * s * Scale.INTERIOR_DOG, Scale.DOG_CANVAS * s * Scale.INTERIOR_DOG), false)
+			draw_texture_rect(dt, Rect2(Vector2(85, 372) * s - Vector2(36, 52) * s * 1.1, Vector2(72, 52) * s * 1.1), false)
 	# Characters, y-sorted, with furniture overlays between sitters (behind the
 	# table/desk) and anyone standing in front of that furniture.
 	var rows := []
@@ -371,10 +376,10 @@ func _draw() -> void:
 	if location == "trail":
 		for a: Dictionary in present():
 			var pr2: Variant = a.get("presence")
-			var with_dog: bool = pr2 is Dictionary and (pr2 as Dictionary).get("companion") == "mochi"
+			var with_dog := pr2 is Dictionary and String((pr2 as Dictionary).get("companion", "")) == "mochi"
 			if String(a.get("id")) == "ama" and _iv.has("ama") and with_dog:
 				var p: Vector2 = (_iv["ama"]["pos"] as Vector2) + Vector2(-60, 10)
-				draw_texture_rect(_tex["mochi"], Rect2(p * s - Vector2(36, 52) * s * Scale.INTERIOR_DOG, Scale.DOG_CANVAS * s * Scale.INTERIOR_DOG), false)
+				draw_texture_rect(_tex["mochi"], Rect2(p * s - Vector2(36, 52) * s * 1.1, Vector2(72, 52) * s * 1.1), false)
 	if present().is_empty() and _leaving().is_empty():
 		var msg := "Nobody from Lessville is here right now."
 		if location == "bus":
@@ -429,7 +434,7 @@ func _draw_agent_row(r: Array, s: float) -> void:
 	var facing := String(v.get("facing", "s"))
 	var profile := key.ends_with("_e") or key.ends_with("_w")
 	var flip: bool = (bool(v.get("moving", false)) and (v["dir"] as Vector2).x < -0.2) or (not bool(v.get("moving", false)) and facing == "w" and not profile)
-	_draw_sprite(key, v["pos"], s, float(v.get("alpha", 1.0)), flip, 1.0)
+	_draw_sprite(key, v["pos"], s, float(v.get("alpha", 1.0)), flip, 1.0, String(a.get("id")), base, layers)
 
 
 func _draw_furniture_overlays(s: float) -> void:
@@ -444,11 +449,22 @@ func _draw_furniture_overlays(s: float) -> void:
 			drawn[name] = true
 
 
-func _draw_sprite(key: String, feet: Vector2, s: float, alpha: float, flip: bool, scale_k: float) -> void:
+func _draw_sprite(key: String, feet: Vector2, s: float, alpha: float, flip: bool, scale_k: float,
+		id: String = "", base_key: String = "", layers: Dictionary = {}) -> void:
 	if not _tex.has(key) or alpha <= 0.01:
 		return
-	var sz := Scale.ACTOR_CANVAS * s * Scale.INTERIOR_ACTOR * scale_k
+	var sz := Vector2(96, 112) * s * 1.2 * scale_k
 	var pos := feet * s
+	if id != "" and id == capture_character:
+		captured_character = {
+			"frame": key,
+			"texture": _tex[key],
+			"rect": Rect2(pos - Vector2(sz.x / 2, sz.y), sz),
+			"layers": layers,
+			"base_frame": base_key,
+			"flip": flip,
+			"alpha": alpha,
+		}
 	var tint := Color(1, 1, 1, alpha)
 	if flip:
 		draw_set_transform(pos, 0.0, Vector2(-1, 1))
@@ -462,7 +478,7 @@ func _draw_label_and_bubble(a: Dictionary, v: Dictionary, s: float, font: Font) 
 	if float(v.get("alpha", 1.0)) < 0.5:
 		return
 	var pos: Vector2 = (v["pos"] as Vector2) * s
-	var sz := Scale.ACTOR_CANVAS * s * Scale.INTERIOR_ACTOR
+	var sz := Vector2(96, 112) * s * 1.2
 	var id := String(a.get("id"))
 	var name := "%s · %s" % [a.get("name", id), a.get("activity", "")]
 	var w := minf(font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 12, 260.0)
@@ -599,13 +615,3 @@ func _draw_interior_atmosphere(s: float) -> void:
 			draw_rect(rr, Color(1.0, 0.97, 0.90, 0.06), true)
 
 
-
-
-func debug_outfit(a: Dictionary, v: Dictionary = {}) -> Dictionary:
-	if v.is_empty() and _iv.has(String(a.get("id"))):
-		v = _iv[String(a.get("id"))]
-	var base := _hands_free(a, _frame_key(a, v)) if not v.is_empty() else "%s_0" % String(a.get("id"))
-	var clock: Dictionary = state.get("clock", {}) if state.get("clock") is Dictionary else {}
-	var layers: Dictionary = Attire.layers_for(a, clock)
-	var key := Attire.apply_key(String(a.get("id")), base, layers, func(k: String) -> bool: return _tex.has(k))
-	return {"frame": key, "layers": layers, "base_frame": base}

@@ -1,0 +1,134 @@
+{
+ "_doc": "BL-0192 one character system. Human spec: results/lessville/CHARACTER-SYSTEM.md. Values are measured from the majority population (5 residents + 2 office coworkers, 115 frames); tools/check_character_system.py enforces them on sprite files and on real TownView renders.",
+ "outline": {
+  "colour_rgb": [
+   19,
+   10,
+   19
+  ],
+  "dark_luma_max": 60,
+  "width_px": 1
+ },
+ "palette": {
+  "file": "config/character_palette.json",
+  "metric": "CIE76 delta-E to nearest of 64 Lab centroids"
+ },
+ "sprite": {
+  "person": {
+   "frame": [
+    96,
+    112
+   ],
+   "feet_row": [
+    104,
+    111
+   ],
+   "outline_frac_min": 0.88,
+   "outline_luma_median_max": 22.0,
+   "palette_p95_max": 12.5,
+   "tones_min": 18,
+   "standing": {
+    "height": [
+     94,
+     108
+    ],
+    "ratio": [
+     0.4,
+     0.82
+    ],
+    "head_frac": [
+     0.39,
+     0.5
+    ],
+    "feet_row": [
+     108,
+     111
+    ]
+   }
+  },
+  "rider": {
+   "frame": [
+    128,
+    112
+   ],
+   "feet_row": [
+    108,
+    111
+   ],
+   "outline_frac_min": 0.88,
+   "outline_luma_median_max": 22.0,
+   "palette_p95_max": 12.5,
+   "tones_min": 18,
+   "height": [
+    86,
+    100
+   ],
+   "ratio": [
+    0.7,
+    1.1
+   ]
+  },
+  "pet": {
+   "frame": [
+    72,
+    52
+   ],
+   "outline_frac_min": 0.88,
+   "outline_luma_median_max": 40.0,
+   "tones_min": 18
+  }
+ },
+ "render": {
+  "_doc": "Town at 1536x1024 (scale 1, map px == image px), figure isolated by tools/render_characters.gd solo mode, rows below the feet point dropped (name plate).",
+  "scale_map_px_per_sprite_px": 0.9158,
+  "person": {
+   "height": [
+    87,
+    99
+   ],
+   "ratio": [
+    0.4,
+    0.82
+   ],
+   "outline_frac_min": 0.75,
+   "outline_luma_median_max": 26.0,
+   "palette_p95_max": 12.5,
+   "tones_min": 15
+  },
+  "rider": {
+   "height": [
+    79,
+    92
+   ],
+   "ratio": [
+    0.7,
+    1.1
+   ],
+   "outline_frac_min": 0.75,
+   "outline_luma_median_max": 32.0,
+   "palette_p95_max": 12.5,
+   "tones_min": 15
+  }
+ },
+ "head_style": {
+  "_doc": "BL-0192 crop review: every head drawn in TownView must be a resident-style front or 3/4 head. face_offset = (skin centroid x - head centre x) / head width; front/3-4 resident and townsfolk frames measure |x| <= 0.12, profile heads >= 0.14. Desk-only profile frames (seat/type e/w, never drawn in the town) are exempt; Mochi is exempt. Riders must show a face and a seated-resident head:chest width (seated residents 1.28-1.54).",
+  "face_offset_max": 0.14,
+  "face_skin_min": 0.08,
+  "profile_frames": [
+   "_seat_e",
+   "_seat_w",
+   "_type_e",
+   "_type_w"
+  ],
+  "rider_head_chest_max": 1.58
+ },
+ "connectivity": {
+  "_doc": "BL-0192 (12:15 rejection: legs disconnected). Every frame and every render: opaque pixels (alpha >= solid_alpha) form ONE 8-connected component, ignoring specks under speck_px. Riders, on the rider-only layer (townsfolk/rider/<frame>.png, no bike) written by the generator and verified against the sprite: one component; every leg component (rider pixels at or below the saddle top) touches the torso and the saddle or a pedal; and a foot rests on a pedal: in every column pedal_x +-pedal_dx the lowest rider pixel is within +-pedal_dy of the pedal top (the sole covers the pedal; a leg merely passing near it does not count).",
+  "solid_alpha": 160,
+  "speck_px": 6,
+  "leg_min_px": 12,
+  "pedal_dx": 1,
+  "pedal_dy": 2,
+  "rider_layer_match_min": 0.8
+ }
+}

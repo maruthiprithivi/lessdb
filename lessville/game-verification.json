@@ -1,5 +1,10 @@
 {
   "version": 1,
+  "sourceGate": {
+    "command": "tools/godot_check.sh",
+    "expect": "[lessville-tests] PASS:"
+  },
+  "note": "Use the source gate to prepare fresh inputs and verify Lessville. The checks below identify the Godot suite scene and the separate exported-pack hook; they do not replace the source gate.",
   "checks": [
     {
       "kind": "scene",

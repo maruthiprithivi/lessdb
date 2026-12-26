@@ -1,5 +1,5 @@
 {
-  "notes": "Art-derived lamp sprites from town.png (tools/scene_lighting.py). Not a hand-drawn layout. The atmosphere check re-derives lamps from the art and does not read this file.",
+  "notes": "Art-derived lamp sprites from town.png (offline tool tools/art/derive_scene_lamps.py). Not a hand-drawn layout; the game only reads this file. The atmosphere check re-derives lamps from the art and does not read this file.",
   "lamps": [
     {
       "x": 515.74,

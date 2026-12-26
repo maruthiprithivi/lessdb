@@ -142,8 +142,6 @@ func _place_sidewalk_cluster(tv: Control, ids: Array, x0: float, dx: float, y: f
 		var x := x0 + dx * float(i)
 		v["pos"] = Vector2(x, y)
 		v["path"] = [goal]
-		v["poly"] = [v["pos"]] + v["path"]
-		v["s"] = 0.0
 		v["alpha"] = 1.0
 		v["hidden"] = false
 		v["moving"] = true
@@ -186,8 +184,6 @@ func _place_west_crossing(tv: Control, ids: Array) -> void:
 		var x: float = xs[i % xs.size()]
 		v["pos"] = Vector2(x, 720.0 + float(i) * 10.0)
 		v["path"] = [Vector2(x, 910.0)]
-		v["poly"] = [v["pos"]] + v["path"]
-		v["s"] = 0.0
 		v["alpha"] = 1.0
 		v["hidden"] = false
 		v["moving"] = true
@@ -209,8 +205,6 @@ func _place_east_crossing(tv: Control, ids: Array) -> void:
 		# Start just north of the painted crossing and walk south through it.
 		v["pos"] = Vector2(x, 700.0 + float(i) * 8.0)
 		v["path"] = [Vector2(x, 910.0)]
-		v["poly"] = [v["pos"]] + v["path"]
-		v["s"] = 0.0
 		v["alpha"] = 1.0
 		v["hidden"] = false
 		v["moving"] = true

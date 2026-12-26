@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Extract furniture-foreground PNGs from location backgrounds using config/seats.json."""
+"""Offline art tool: extract furniture-foreground PNGs from location backgrounds.
+
+Uses the masks in config/seats.json. The game only reads the resulting
+assets/game/seats/fg/*.png; it does not run this script.
+"""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +13,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import seatlib as sl
+import seat_data as sl
 
 
 def extract_overlay(bg: Image.Image, ov: dict) -> Image.Image:
