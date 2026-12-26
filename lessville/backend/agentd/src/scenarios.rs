@@ -22,13 +22,18 @@ use less_common::config::EngineConfig;
 use less_engine::LessEngine;
 use less_query::LessSession;
 
-async fn fixture() -> (Arc<Store>, World, PathBuf) {
+pub(crate) async fn fixture() -> (Arc<Store>, World, PathBuf) {
+    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let suffix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("lessville-agent-scenario-{suffix}"));
-    std::fs::create_dir_all(&dir).expect("scenario data directory");
+    let serial = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "lessville-agent-scenario-{}-{suffix}-{serial}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&dir).expect("exclusive scenario data directory");
     let engine = LessEngine::open(EngineConfig::with_data_dir(dir.clone())).expect("open LessDB");
     let session = LessSession::new_async(engine.clone())
         .await
