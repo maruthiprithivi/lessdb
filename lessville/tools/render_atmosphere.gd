@@ -26,6 +26,11 @@ func _run() -> void:
 	var day := int(OS.get_environment("LESSVILLE_ATMOS_DAY")) if OS.get_environment("LESSVILLE_ATMOS_DAY") != "" else 2
 	var only := OS.get_environment("LESSVILLE_ATMOS_ONLY")  # e.g. town, home, wind
 	var anim := float(OS.get_environment("LESSVILLE_ATMOS_ANIM")) if OS.get_environment("LESSVILLE_ATMOS_ANIM") != "" else 0.0
+	# The lighting scorer compares Town against its light-effect-free reference;
+	# residents have their own render gates and their warm sprites are not light
+	# sources. The gate sets LIGHTING_ONLY=1 and skips the unused interiors.
+	var lighting_only := OS.get_environment("LESSVILLE_ATMOS_LIGHTING_ONLY") == "1"
+	var show_town_residents := not lighting_only
 
 	# In-game sized town at scale 1 (map pixels == image pixels) so gates apply directly.
 	if only == "" or only == "town":
@@ -42,12 +47,25 @@ func _run() -> void:
 				sweep[kk] = {"label": "%s:%s" % [kk.substr(0, 2), kk.substr(2, 2)], "minute": int(kk.substr(0, 2)) * 60 + int(kk.substr(2, 2))}
 		for key: String in keys:
 			var spec: Dictionary = TIMES[key] if TIMES.has(key) else sweep[key]
-			var st := _state(day, int(spec["minute"]), String(spec["label"]), anim, key)
+			var st := _state(day, int(spec["minute"]), String(spec["label"]), anim, key if show_town_residents else "")
 			var img := await _capture_town(st, anim)
 			var path := "%s/town-%s.png" % [out_dir, key]
 			_save(img, path, st)
 
-	if only == "" or only == "interior":
+		# Reference: the same night clock and grade with lamp halos and warm
+		# window wash disabled, so the check can diff local light effects.
+		# The deterministic name is required by check_atmosphere.py.
+		if keys.has("2200"):
+			var ref_spec: Dictionary = TIMES["2200"]
+			var ref_slot := "2200" if show_town_residents else ""
+			var ref_st := _state(day, int(ref_spec["minute"]), String(ref_spec["label"]), anim, ref_slot)
+			var ref_img := await _capture_town(ref_st, anim, true)
+			if ref_img == null:
+				quit(1)
+				return
+			_save(ref_img, "%s/town-2200-ref.png" % out_dir, ref_st)
+
+	if only == "interior" or (only == "" and not lighting_only):
 		var interiors := [
 			["0730", "home"], ["1230", "office"], ["1830", "cafe"], ["2200", "home"],
 		]
@@ -63,7 +81,7 @@ func _run() -> void:
 		# Two frames 0.40s apart at 12:30 on day 2 (scheduled wind 28 km/h).
 		var spec: Dictionary = TIMES["1230"]
 		for pair: Array in [[0.0, "wind-a"], [0.40, "wind-b"]]:
-			var st := _state(day, int(spec["minute"]), String(spec["label"]), float(pair[0]), "1230")
+			var st := _state(day, int(spec["minute"]), String(spec["label"]), float(pair[0]), "1230" if show_town_residents else "")
 			var img := await _capture_town(st, float(pair[0]))
 			_save(img, "%s/%s.png" % [out_dir, String(pair[1])], st)
 
@@ -116,11 +134,17 @@ func _agents_for(slot: String) -> Array:
 	return []
 
 
-func _capture_town(st: Dictionary, anim: float) -> Image:
+func _capture_town(st: Dictionary, anim: float, reference: bool = false) -> Image:
 	var vp := _make_vp(Vector2i(1536, 1024))
 	var tv: Control = TownView.new()
 	tv.size = Vector2(1536, 1024)
 	tv.reduced_motion = false
+	if reference:
+		if not tv.has_method("set_lighting_reference"):
+			push_error("TownView needs set_lighting_reference() for the atmosphere reference frame")
+			quit(1)
+			return null
+		tv.call("set_lighting_reference", true)
 	vp.add_child(tv)
 	await process_frame
 	tv.set_state(st)

@@ -2497,7 +2497,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/maya_seat_w.png": {
@@ -2517,7 +2517,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/maya_type_e.png": {
@@ -2537,7 +2537,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/maya_type_w.png": {
@@ -2557,7 +2557,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/sam_seat_e.png": {
@@ -2577,7 +2577,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/sam_seat_w.png": {
@@ -2597,7 +2597,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/sam_type_e.png": {
@@ -2617,7 +2617,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/sam_type_w.png": {
@@ -2637,7 +2637,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/lin_seat_e.png": {
@@ -2657,7 +2657,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/lin_seat_w.png": {
@@ -2677,7 +2677,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/lin_type_e.png": {
@@ -2697,7 +2697,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/lin_type_w.png": {
@@ -2717,7 +2717,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/ama_seat_e.png": {
@@ -2737,7 +2737,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/ama_seat_w.png": {
@@ -2757,7 +2757,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/ama_type_e.png": {
@@ -2777,7 +2777,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/ama_type_w.png": {
@@ -2797,7 +2797,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/bo_seat_e.png": {
@@ -2817,7 +2817,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/bo_seat_w.png": {
@@ -2837,7 +2837,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/bo_type_e.png": {
@@ -2857,7 +2857,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     },
     "assets/game/characters/bo_type_w.png": {
@@ -2877,7 +2877,7 @@
       "usedBy": [
         "scripts/lessville/interior_view.gd",
         "scripts/lessville/town_view.gd",
-        "tools/seatlib.py"
+        "tools/check_seat_render.py"
       ]
     }
   },

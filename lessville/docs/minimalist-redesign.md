@@ -1,5 +1,7 @@
 # Generic Game Template — Precision Play
 
+Historical redesign record for the upstream maze game. Paths and verification results below describe that starter, not the current Lessville tree. Use [Lessville developer commands](DEV-COMMANDS.md) to verify this checkout.
+
 ## Concept proposal
 
 Replace the storybook picnic with a minimalist precision arcade. A graphite
@@ -40,7 +42,7 @@ a presentation redesign of the generic reference, not a new gameplay engine.
 3. Replace every creative runtime reference and remove obsolete shipped media.
    Use semantic asset directories. Verify actual transparency and silhouette
    padding; keep actors centered on their authoritative cell.
-4. Introduce shared graphite UI design values, primary/secondary/focus/disabled states,
+4. Introduce shared graphite UI tokens, primary/secondary/focus/disabled states,
    responsive title and overlays, a readable two-row HUD, and restrained effects.
    Retheme tutorial, results, standings, confirmation, touch, and tuning surfaces.
 5. Rename the application and metadata; update EN/zh-CN copy and all safe

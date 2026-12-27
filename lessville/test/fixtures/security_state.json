@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "world": {
+    "tick": 8,
+    "quadrant": "unknown-unknown",
+    "actors": [
+      {"id": "fixture-a", "name": "Fixture actor A", "persona": "Reviews sample evidence", "trust": 73, "capabilities": ["read_fixture", "record_review"], "visibility": "fixture:review"},
+      {"id": "fixture-b", "name": "Fixture actor B", "persona": "Indexes sample notes", "trust": 41, "capabilities": ["index_fixture"], "visibility": "fixture:index"}
+    ],
+    "guardrails": {"content_taint": true, "least_privilege": false},
+    "events": [
+      {"tick": 5, "quadrant": "known-known", "actor": "fixture-a", "kind": "fixture-observation", "detail": "An example row is available.", "evidence": ["fixture:row-a"], "verdict": "observed:fixture"},
+      {"tick": 6, "quadrant": "known-unknown", "actor": "fixture-b", "kind": "fixture-question", "detail": "A check is still missing.", "evidence": ["fixture:missing-check"], "verdict": "held:fixture"},
+      {"tick": 7, "quadrant": "unknown-known", "actor": "fixture-b", "kind": "fixture-block", "detail": "A check rejected the example.", "evidence": ["fixture:block-b"], "verdict": "blocked:fixture"},
+      {"tick": 8, "quadrant": "unknown-unknown", "actor": "fixture-a", "kind": "fixture-review", "detail": "Literal <sample> & [b]not markup[/b].", "evidence": ["fixture:row-d", "fixture:review"], "verdict": "danger:fixture", "assessment": {"schema": "lessdb-security-assessment/v1", "policy_version": "fixture-v1", "risk_factors": ["combined_path"]}}
+    ],
+    "open_questions": ["Which fixture check is missing?"],
+    "policy_proposals": [
+      {"schema": "lessdb-policy-proposal/v1", "proposal_id": "fixture-proposal", "policy_version": "fixture-v2", "state": "Candidate", "requires_approval": true, "auto_apply": false, "pattern": "fixture_rule", "proposed_change": "Keep the example review gate.", "reason": "Two fixture records support review.", "based_on": [{"id": "fixture:assessment-a"}], "created_at": "fixture:tick-8"}
+    ]
+  },
+  "boundary": "Fixture boundary: application evidence only.",
+  "fixture": {
+    "tables": {"tables": {"lv_events": 27, "lv_decisions": 13, "lv_kv": 16}},
+    "empty": {"ok": true, "world": {"tick": 0, "quadrant": "known-known", "actors": [], "guardrails": {}, "events": [], "open_questions": [], "policy_proposals": []}},
+    "empty_tables": {"tables": {"lv_events": 0, "lv_decisions": 0, "lv_kv": 0}},
+    "error": {"ok": false, "error": "fixture backend unavailable"}
+  }
+}

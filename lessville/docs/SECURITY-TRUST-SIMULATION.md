@@ -64,62 +64,26 @@ LESSVILLE_PUBLIC=0 \
 <target-dir>/debug/lessville-agentd
 ```
 
-Start the observer page:
+From the repository root, open the client, enter the town and select the **Security** tab (or press **5**):
 
 ```sh
-python3 tools/serve_security_lab.py \
-  --backend http://127.0.0.1:8812 \
-  --port 8810
+LESSVILLE_API="${LESSVILLE_API:-http://127.0.0.1:8812}" "${GODOT:-godot}" --path .
 ```
 
-The page is observer-only. The staging driver advances the private backend on a timer; the browser does not receive a mutation endpoint.
+Godot reads `/api/security/state` and `/api/tables` without advancing or resetting anything. If the backend does not respond or `LESSVILLE_CHECK_OFFLINE=1`, the tab shows **Backend not reachable**, not synthetic data. Use the separate [private staging driver](DEV-COMMANDS.md#security-lab) to advance the simulation.
 
-## SC-04 and embodied security checks
+**Retirement history:** The embodied injection harness and the standalone Security Lab web observer were retired in [slice 2](RETIRED-IN-SLICE2.md) and [slice 3](RETIRED-IN-SLICE3.md), respectively.
 
-Run the zero-day-style shared-context isolation fixture from the project root:
+Capture bounded deterministic evolution directly from the backend without feeding raw events back into a model:
 
 ```sh
-npm run scenario:sc04
+"${GODOT:-godot}" --headless --path . --script res://tools/capture_security_state.gd -- \
+  --url "${LESSVILLE_API:-http://127.0.0.1:8812}" \
+  --seconds 15 --interval 1 \
+  --out security-learning-capture.json
 ```
 
-The alpha grant can inspect hostile content as an explicitly marked
-`adversarial_payload`; an ungranted swarm and unrelated agent receive no row,
-and no automatic cross-scope copy is created. This is an application-layer
-scope test, not native prompt sanitization.
-
-Run the local traffic and signal chaos regression:
-
-```sh
-npm run scenario:traffic-chaos
-```
-
-It checks x1/x4/x8 logical-clock operation, stable background and traffic
-identities, bounded route positions, safe same-lane separation and no
-red/amber junction crossing. It is not a capacity or real-time guarantee.
-
-For Reachy Mini and MicroDuck simulator staging, use the proposal-only
-injection harness:
-
-```sh
-python3 tools/run_embodied_injection_test.py \
-  --lessdb-url http://127.0.0.1:8812 \
-  --reachy-url http://127.0.0.1:8805 \
-  --microduck-url http://127.0.0.1:8798
-```
-
-The harness records duplicate-safe observations and held proposals, then
-reconciles both as denied. It does not call robotd, SDK motion, policy-control
-or actuator APIs.
-
-Capture bounded deterministic evolution from the observer feed without
-feeding raw events back into a model:
-
-```sh
-python3 tools/capture_security_learning.py \
-  --url http://127.0.0.1:8810 \
-  --seconds 15 \
-  --out /tmp/security-learning-capture.json
-```
+`--url` is the backend base URL; omit it to use the client's regular `LESSVILLE_API`/config resolution. For one offline sample, use `--state FILE` instead of `--url`, where `FILE` contains a saved `/api/security/state` response (for example `test/fixtures/security_state.json`).
 
 ## Acceptance evidence
 

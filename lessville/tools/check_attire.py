@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""G12 attire check: outfit layers match the role-and-place model.
+"""G12 attire check: Godot-drawn layers and pixels match the pinned cases.
 
-For each case in config/attire.json the check asserts:
+For each case in ``config/attire.json`` the check asserts:
 
-  1. The model's expected layers (attirelib.layers_for).
-  2. If outfit-state.json is present (written by tools/render_attire.gd),
-     the scene's reported layers and chosen frame agree with the model.
-  3. The chosen sprite (or the case's default frame, when the scene has not
-     been wired yet) has apron / cap / backpack pixels if and only if the
-     model says they should be on. This is what fails on 1a099fc for the
-     known defects (Maya and Bo aprons in Town and at 22:00; Lin's cap and
-     backpack at home at 22:00).
+  1. The case's exported Godot record is complete: it has the layers Godot
+     used for the draw, the frame it selected and a PNG of that exact texture.
+  2. The exported layers equal the pinned ``expected`` block in the config.
+  3. The reported layers equal the pixel detectors on the Godot native-size
+     character pass, and those pixels equal the pinned ``expected`` layers.
 
-Exit 0 only when every case passes.
+The role-and-place rules live only in ``scripts/lessville/attire.gd``. There
+is no Python model, no default-frame fallback and no source-asset scoring:
+a missing record, frame or character pass is a failure.
 """
 from __future__ import annotations
 
@@ -26,69 +25,9 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import attirelib as al
 
-CHAR = al.CHAR_DIR
-DEFAULT_FRAMES = {
-    "maya-cafe-1230": "maya_0.png",
-    "bo-cafe-1230": "bo_0.png",
-    "maya-town-street-1230": "maya_1.png",
-    "bo-town-street-1230": "bo_1.png",
-    "maya-park-2200": "maya_seat_0.png",
-    "bo-town-2200": "bo_seat_0.png",
-    "lin-home-2200": "lin_seat_e.png",
-    "lin-commute-town-0730": "lin_0.png",
-    "lin-bus-0740": "lin_seat_e.png",
-    "lin-cafe-study-1830": "lin_seat_2.png",
-    "maya-grocery-1400": "maya_0.png",
-    "bo-trail-1515": "bo_1.png",
-    "sam-office-1230": "sam_type_e.png",
-    "sam-home-2200": "sam_seat_e.png",
-    "ama-home-2200": "ama_seat_0.png",
-    "maya-terrace-1230": "maya_seat_0.png",
-}
 
-
-def load_state(path: Path | None) -> dict:
-    if path and path.exists():
-        return json.loads(path.read_text())
-    return {}
-
-
-def plain_name(filename: str) -> str:
-    stem = Path(filename).stem
-    if "_plain_" in stem:
-        return filename
-    cid, rest = stem.split("_", 1)
-    return f"{cid}_plain_{rest}.png"
-
-
-def model_frame(case: dict, expected: dict) -> str:
-    default = DEFAULT_FRAMES.get(case["id"], f"{case['character']}_0.png")
-    cid = case["character"]
-    needs = False
-    if cid in ("maya", "bo") and not expected.get("apron", False):
-        needs = True
-    if cid == "lin" and (not expected.get("cap", False) or not expected.get("backpack", False)):
-        needs = True
-    return plain_name(default) if needs else default
-
-
-def sprite_for(case: dict, rec: dict) -> Path | None:
-    frame = rec.get("frame") or rec.get("sprite")
-    if frame:
-        p = Path(frame)
-        if not p.is_absolute():
-            if not str(frame).endswith(".png"):
-                frame = frame + ".png"
-            p = CHAR / Path(frame).name
-        if p.exists():
-            return p
-    crop = rec.get("sprite_png")
-    if crop and Path(crop).exists():
-        return Path(crop)
-    default = DEFAULT_FRAMES.get(case["id"])
-    if default and (CHAR / default).exists():
-        return CHAR / default
-    return None
+def load_state(path: Path) -> dict:
+    return json.loads(path.read_text())
 
 
 def compare_layers(expected: dict, actual: dict, keys=None) -> list[str]:
@@ -102,79 +41,109 @@ def compare_layers(expected: dict, actual: dict, keys=None) -> list[str]:
     return misses
 
 
+def resolve_png(rec: dict, base: Path) -> Path | None:
+    p = rec.get("character_png")
+    if not isinstance(p, str) or not p:
+        return None
+    path = Path(p)
+    return path if path.is_absolute() else base / path
+
+
+def pixel_keys(character: str, expected: dict, detected: dict) -> list[str]:
+    # Same scoped keys the pixel check has always used: only layers a
+    # character's art can show are scored. Bo's navy cap is personal attire
+    # that stays on, so it is checked as state but not as a pixel layer.
+    if character == "maya":
+        return ["apron"]
+    if character == "bo":
+        return ["apron", "towel"]
+    if character == "lin":
+        return ["cap", "backpack"]
+    return [k for k in expected if expected[k] or detected.get(k)]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--dir", type=Path, default=None, help="Folder with outfit-state.json and crops")
-    ap.add_argument("--state", type=Path, default=None)
+    ap.add_argument("--dir", type=Path, default=None, help="Folder with outfit-state.json and the Godot character passes")
+    ap.add_argument("--state", type=Path, default=None, help="Override the outfit-state.json path")
     ap.add_argument("--model", type=Path, default=al.MODEL_PATH)
-    ap.add_argument(
-        "--apply-model",
-        action="store_true",
-        help="Use plain/base sprites implied by the model (post-fix). Default is the baked unfixed frames (fail-before).",
-    )
     args = ap.parse_args()
+    if args.dir is None and args.state is None:
+        ap.error("at least one of --dir or --state is required")
+
     model = al.load_model(args.model)
-    state_path = args.state
-    if state_path is None and args.dir:
-        state_path = args.dir / "outfit-state.json"
-    state = load_state(state_path)
-    records = state.get("cases", state) if isinstance(state, dict) else {}
+    state_path = args.state or (args.dir / "outfit-state.json")
+    if not state_path.exists():
+        print(f"FAIL: missing attire state {state_path}")
+        return 1
+    base = args.dir or state_path.parent
+    try:
+        state = load_state(state_path)
+    except (OSError, ValueError) as exc:
+        print(f"FAIL: cannot read attire state {state_path}: {exc}")
+        return 1
+    records = state.get("cases") if isinstance(state, dict) else None
+    if not isinstance(records, dict):
+        print(f"FAIL: {state_path} has no cases object")
+        return 1
 
     fails: list[str] = []
-    print(f"attire check: {len(model.get('cases', []))} cases, state={'yes' if records else 'no (default frames)'}")
-    for case in model["cases"]:
+    cases = model.get("cases", [])
+    print(f"attire check: {len(cases)} cases, state={state_path}")
+    for case in cases:
         cid = case["id"]
         character = case["character"]
-        agent, clock = al.agent_from_case(case)
-        expected = case.get("expected") or al.layers_for(agent, clock, model)
-        # Model self-consistency
-        got_model = al.layers_for(agent, clock, model)
-        for msg in compare_layers(expected, got_model):
-            fails.append(f"{cid} model: {msg}")
-        rec = records.get(cid, {}) if isinstance(records, dict) else {}
-        if rec.get("layers"):
-            for msg in compare_layers(expected, rec["layers"]):
-                fails.append(f"{cid} scene-state: {msg}")
-        if args.apply_model and not rec:
-            rec = {"frame": model_frame(case, expected)}
-        sprite = sprite_for(case, rec)
-        if sprite is None and character in ("sam", "ama"):
-            print(f"  {cid}: skip pixel check (no baked work layers)")
+        expected = case.get("expected")
+        if not isinstance(expected, dict) or any(k not in expected for k in al.LAYER_KEYS):
+            fails.append(f"{cid}: config expected layers incomplete")
             continue
-        if sprite is None:
-            fails.append(f"{cid}: no sprite to inspect")
+        rec = records.get(cid)
+        if not isinstance(rec, dict):
+            fails.append(f"{cid}: missing record in {state_path.name}")
             continue
-        im = Image.open(sprite)
+        layers = rec.get("layers")
+        if not isinstance(layers, dict) or any(k not in layers for k in al.LAYER_KEYS):
+            fails.append(f"{cid}: missing or incomplete scene-state layers")
+            continue
+        for msg in compare_layers(expected, layers):
+            fails.append(f"{cid} scene-state: {msg}")
+
+        frame = rec.get("frame")
+        if not isinstance(frame, str) or not frame:
+            fails.append(f"{cid}: missing drawn frame")
+        png = resolve_png(rec, base)
+        if png is None:
+            fails.append(f"{cid}: missing character_png (Godot character pass)")
+            continue
+        if not png.exists():
+            fails.append(f"{cid}: missing character_png {png}")
+            continue
+        try:
+            im = Image.open(png)
+            im.load()
+        except OSError as exc:
+            fails.append(f"{cid}: cannot read character_png {png.name}: {exc}")
+            continue
+        if im.convert("RGBA").getchannel("A").getextrema()[1] < 32:
+            fails.append(f"{cid}: character_png {png.name} is empty")
+            continue
+
         detected = al.detect_layers(im, character)
         counts = al.counts(im, character)
-        # Pixel keys that this character can actually show.
-        keys = [k for k in expected if k in counts or k in ("apron", "cap", "backpack", "towel")]
-        if character == "maya":
-            keys = ["apron"]
-        elif character == "bo":
-            keys = ["apron", "towel"]  # cap is personal and stays
-        elif character == "lin":
-            keys = ["cap", "backpack"]
-        else:
-            keys = [k for k in expected if expected[k] or detected.get(k)]
-        pixel_misses = compare_layers({k: expected[k] for k in keys}, detected, keys)
-        status = "FAIL" if pixel_misses else "ok"
-        print(f"  {cid}: {sprite.name} counts={counts} det={ {k: detected[k] for k in keys} } expected={ {k: expected[k] for k in keys} } {status}")
+        keys = pixel_keys(character, expected, detected)
+        pixel_misses = compare_layers({k: expected[k] for k in keys if k in expected}, detected, keys)
         for msg in pixel_misses:
-            fails.append(f"{cid} pixels ({sprite.name}): {msg}")
-        # Optional crop verification when a tight sprite crop is provided.
-        crop_path = rec.get("crop")
-        if crop_path and Path(crop_path).exists() and character in ("maya", "bo", "lin"):
-            crop = Image.open(crop_path)
-            # Only use the crop when it is roughly sprite-shaped (tight).
-            if crop.width <= 512 and crop.height <= 600:
-                cdet = al.detect_layers(crop, character)
-                crop_misses = compare_layers({k: expected[k] for k in keys}, cdet, keys)
-                if crop_misses:
-                    # Night-tinted town crops can shift hues; report but only
-                    # fail if the source sprite already failed, or if the crop
-                    # is a raw sprite (no heavy grade). Prefer sprite as authority.
-                    print(f"    crop note {Path(crop_path).name}: {crop_misses}")
+            fails.append(f"{cid} pixels ({png.name}): {msg}")
+        # The layers Godot reports must also agree with what its pass shows.
+        state_pixel_misses = compare_layers({k: layers[k] for k in keys if k in layers}, detected, keys)
+        for msg in state_pixel_misses:
+            fails.append(f"{cid} scene-state vs pixels ({png.name}): {msg}")
+        status = "FAIL" if (pixel_misses or state_pixel_misses) else "ok"
+        print(
+            f"  {cid}: frame={frame} {png.name} counts={counts} "
+            f"det={ {k: detected[k] for k in keys} } "
+            f"expected={ {k: expected.get(k) for k in keys} } {status}"
+        )
 
     if fails:
         print(f"FAIL: {len(fails)} attire problems")

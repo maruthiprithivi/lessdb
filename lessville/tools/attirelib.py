@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Shared Lessville attire model and layer detectors (BL-0148 step 3)."""
+"""Lessville attire image detectors and data helpers.
+
+Test tooling only: the role-and-place rules live in ``attire.gd`` and the
+gate exports the layers/frame Godot actually drew. This module keeps the
+pixel detectors and palette helpers used by the checks and offline art tools.
+"""
 from __future__ import annotations
 
 import json
@@ -21,84 +26,6 @@ BAND_TORSO = (50, 96)
 
 def load_model(path: Path | None = None) -> dict:
     return json.loads((path or MODEL_PATH).read_text())
-
-
-def minute_of_day(clock: dict[str, Any] | None, fallback: int | None = None) -> int:
-    clock = clock or {}
-    if "minute_of_day" in clock:
-        return int(clock["minute_of_day"]) % 1440
-    if fallback is not None:
-        return int(fallback) % 1440
-    if "minute" in clock:
-        return int(clock["minute"]) % 1440
-    return 0
-
-
-def _is_terrace(station: str, model: dict) -> bool:
-    s = (station or "").strip().lower()
-    if not s:
-        return False
-    for t in model.get("terrace_stations", []):
-        if s == t.lower() or s.endswith("." + t.lower()) or t.lower().endswith(s):
-            return True
-    if "cafe" in s and "table" in s:
-        return True
-    return False
-
-
-def layers_for(agent: dict[str, Any], clock: dict[str, Any] | None = None, model: dict | None = None) -> dict[str, bool]:
-    """Expected outfit layers for a character at a place, activity and time."""
-    model = model or load_model()
-    cid = str(agent.get("id") or agent.get("character") or "")
-    chars = model.get("characters", {})
-    if cid not in chars:
-        return {k: False for k in LAYER_KEYS}
-    spec = chars[cid]
-    layers = {k: bool(spec.get("base_layers", {}).get(k, False)) for k in LAYER_KEYS}
-    loc = str(agent.get("location") or "")
-    station = str(agent.get("station") or "")
-    travel = agent.get("travel")
-    travelling = isinstance(travel, dict) and bool(travel)
-    md = minute_of_day(clock, agent.get("minute"))
-
-    if cid in ("maya", "bo"):
-        shift = spec.get("shift") or {}
-        start = int(shift.get("start_minute", 0))
-        end = int(shift.get("end_minute", 0))
-        on_shift = start <= md <= end
-        at_terrace = loc == "town" and _is_terrace(station, model)
-        if on_shift and (loc == "cafe" or at_terrace):
-            for k, v in (spec.get("work_layers") or {}).items():
-                if k in layers:
-                    layers[k] = bool(v)
-
-    if cid == "lin":
-        indoor = loc in set(model.get("indoor_settled_locations", []))
-        settled = indoor and not travelling
-        if not settled:
-            for k, v in (spec.get("commute_layers") or {}).items():
-                if k in layers:
-                    layers[k] = bool(v)
-
-    return layers
-
-
-def agent_from_case(case: dict) -> tuple[dict, dict]:
-    agent = {
-        "id": case["character"],
-        "location": case.get("location", ""),
-        "station": case.get("station", ""),
-        "activity": case.get("activity", ""),
-        "activity_kind": case.get("activity_kind", ""),
-        "travel": case.get("travel"),
-        "minute": case.get("minute", 0),
-    }
-    clock = {
-        "minute_of_day": int(case.get("minute", 0)) % 1440,
-        "minute": int(case.get("minute", 0)),
-        "label": case.get("label", ""),
-    }
-    return agent, clock
 
 
 # ---------------------------------------------------------------------------

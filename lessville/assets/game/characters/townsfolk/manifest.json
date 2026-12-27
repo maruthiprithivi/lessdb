@@ -1,0 +1,101 @@
+{
+  "source": "tools/derive_townsfolk_sprites.py (BL-0192)",
+  "frame": [
+    96,
+    112
+  ],
+  "townsfolk": {
+    "citizen-01": {
+      "name": "nora",
+      "role": "Teacher",
+      "head": "maya",
+      "body": "ama",
+      "hair": "brown",
+      "garments": {
+        "top": "teal"
+      },
+      "note": "teal cardigan, slacks"
+    },
+    "citizen-02": {
+      "name": "ishaan",
+      "role": "Courier",
+      "head": "bo",
+      "body": "sam",
+      "hair": "black",
+      "cap": "rust",
+      "garments": {
+        "top": "yellow"
+      },
+      "note": "hi-vis yellow jacket, rust courier cap"
+    },
+    "citizen-03": {
+      "name": "mei",
+      "role": "Nurse",
+      "head": "lin",
+      "body": "maya",
+      "hair": "black",
+      "garments": {
+        "top": "teal"
+      },
+      "note": "teal scrubs top"
+    },
+    "citizen-04": {
+      "name": "ravi",
+      "role": "Mechanic",
+      "head": "sam",
+      "body": "bo",
+      "hair": "grey",
+      "garments": {
+        "top": "navy"
+      },
+      "note": "navy work jacket"
+    },
+    "citizen-05": {
+      "name": "sofia",
+      "role": "Designer",
+      "head": "maya",
+      "body": "lin",
+      "hair": "ginger",
+      "garments": {
+        "top": "purple"
+      },
+      "note": "purple jacket"
+    },
+    "citizen-06": {
+      "name": "theo",
+      "role": "Student",
+      "head": "bo",
+      "body": "lin",
+      "hair": "brown",
+      "cap": "teal",
+      "garments": {
+        "top": "rust"
+      },
+      "note": "rust jacket, backpack strap, teal cap"
+    },
+    "citizen-07": {
+      "name": "june",
+      "role": "Shopkeeper",
+      "head": "maya",
+      "body": "ama",
+      "hair": "grey",
+      "garments": {
+        "top": "rust",
+        "bottom": "purple"
+      },
+      "note": "rust cardigan; no apron away from the counter (BL-0148 attire rule)"
+    },
+    "citizen-08": {
+      "name": "arun",
+      "role": "Gardener",
+      "head": "lin",
+      "body": "ama",
+      "hair": "grey",
+      "garments": {
+        "top": "mustard",
+        "bottom": "purple"
+      },
+      "note": "mustard work cardigan"
+    }
+  }
+}

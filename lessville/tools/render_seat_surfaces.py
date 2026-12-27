@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Debug overlays: each seat_surface drawn on the location art, hip marked."""
+"""Debug overlays: each exported seat_surface drawn on the location art, hip marked."""
 from __future__ import annotations
 
 import argparse
-import sys
+import json
+import os
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import seatlib as sl
+import seat_data as sl
 
-DEFAULT_OUT = Path("out/gallery-step1-r3/surfaces")
+DEFAULT_DIR = Path(os.environ.get("LESSVILLE_SEAT_DIR") or "out/seats")
 
 
 def loc_image(name: str) -> Image.Image:
@@ -19,26 +19,20 @@ def loc_image(name: str) -> Image.Image:
     return Image.open(sl.LOC_DIR / fn).convert("RGBA")
 
 
-def draw_surface(d: ImageDraw.ImageDraw, surface: dict, fill, outline) -> None:
-    typ = surface.get("type")
-    if typ == "rect":
-        x0, y0, x1, y1 = surface["xyxy"]
-        d.rectangle([x0, y0, x1, y1], fill=fill, outline=outline)
-    elif typ == "polygon":
-        d.polygon([tuple(p) for p in surface["points"]], fill=fill, outline=outline)
-
-
 def render_one(bg: Image.Image, seat: dict, scale: int = 3) -> Image.Image:
-    hx, hy = int(seat["hip"][0]), int(seat["hip"][1])
+    hip = seat["hip"]
+    hx, hy = int(hip[0]), int(hip[1])
     surface = seat["seat_surface"]
     # pad around hip and surface
     xs, ys = [hx], [hy]
     if surface["type"] == "rect":
         x0, y0, x1, y1 = surface["xyxy"]
-        xs += [x0, x1]; ys += [y0, y1]
+        xs += [x0, x1]
+        ys += [y0, y1]
     else:
         for x, y in surface["points"]:
-            xs.append(x); ys.append(y)
+            xs.append(x)
+            ys.append(y)
     pad = 48
     box = (
         max(0, min(xs) - pad),
@@ -47,12 +41,12 @@ def render_one(bg: Image.Image, seat: dict, scale: int = 3) -> Image.Image:
         min(bg.size[1], max(ys) + pad),
     )
     overlay = bg.crop(box).convert("RGBA")
-    # draw surface in the crop
     layer = Image.new("RGBA", overlay.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    # translate
+
     def tx(p):
         return (p[0] - box[0], p[1] - box[1])
+
     if surface["type"] == "rect":
         x0, y0, x1, y1 = surface["xyxy"]
         d.rectangle([tx((x0, y0)), tx((x1, y1))], fill=(0, 220, 80, 90), outline=(0, 255, 80, 255))
@@ -79,20 +73,27 @@ def render_one(bg: Image.Image, seat: dict, scale: int = 3) -> Image.Image:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    ap.add_argument("--dir", type=Path, default=DEFAULT_DIR, help="seat capture directory with seat-geometry.json")
+    ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args()
-    args.out.mkdir(parents=True, exist_ok=True)
-    cat = sl.load_catalog()
+    geo_path = args.dir / "seat-geometry.json"
+    if not geo_path.exists():
+        print(f"ERROR: {geo_path} is missing; run tools/export_seat_geometry.gd first")
+        return 1
+    seats = (json.loads(geo_path.read_text()).get("seats") or {})
+    out_dir = args.out or (args.dir / "surfaces")
+    out_dir.mkdir(parents=True, exist_ok=True)
     cache = {}
-    for s in cat["seats"]:
-        loc = s["location"]
+    for sid in sorted(seats):
+        seat = seats[sid]
+        loc = seat["location"]
         if loc not in cache:
             cache[loc] = loc_image(loc)
-        im = render_one(cache[loc], s)
-        dest = args.out / f"{s['id']}.png"
+        im = render_one(cache[loc], seat)
+        dest = out_dir / f"{sid}.png"
         im.save(dest)
         print("wrote", dest.name, im.size)
-    print(f"surfaces {len(cat['seats'])} -> {args.out}")
+    print(f"surfaces {len(seats)} -> {out_dir}")
     return 0
 
 
